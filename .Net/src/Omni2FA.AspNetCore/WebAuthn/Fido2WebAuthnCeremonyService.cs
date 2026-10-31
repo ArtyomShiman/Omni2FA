@@ -7,11 +7,11 @@ using Omni2FA.Core.Services.WebAuthn;
 
 namespace Omni2FA.AspNetCore.WebAuthn;
 
-/// <summary>Fido2NetLib-backed implementation of <see cref="IWebAuthnCeremonyService"/>. Holds no state — the configured <see cref="IFido2"/> carries relying-party settings.</summary>
+/// <summary>Fido2NetLib-backed implementation of <see cref="IWebAuthnCeremonyService"/>. Holds no state — the <see cref="IFido2"/> picked for the request's audience carries relying-party settings.</summary>
 public class Fido2WebAuthnCeremonyService : IWebAuthnCeremonyService {
-    private readonly IFido2 _fido2;
+    private readonly IFido2Selector _fido2;
 
-    public Fido2WebAuthnCeremonyService(IFido2 fido2) {
+    public Fido2WebAuthnCeremonyService(IFido2Selector fido2) {
         _fido2 = fido2;
     }
 
@@ -23,7 +23,7 @@ public class Fido2WebAuthnCeremonyService : IWebAuthnCeremonyService {
         };
         var exclude = excludeCredentialIds.Select(id => new PublicKeyCredentialDescriptor(id)).ToList();
 
-        var options = _fido2.RequestNewCredential(new RequestNewCredentialParams {
+        var options = _fido2.ForCurrentRequest().RequestNewCredential(new RequestNewCredentialParams {
             User = fidoUser,
             ExcludeCredentials = exclude,
             AuthenticatorSelection = new AuthenticatorSelection {
@@ -43,7 +43,7 @@ public class Fido2WebAuthnCeremonyService : IWebAuthnCeremonyService {
                 return null;
             }
 
-            var made = await _fido2.MakeNewCredentialAsync(new MakeNewCredentialParams {
+            var made = await _fido2.ForCurrentRequest().MakeNewCredentialAsync(new MakeNewCredentialParams {
                 AttestationResponse = response,
                 OriginalOptions = options,
                 IsCredentialIdUniqueToUserCallback = (args, ct) => isCredentialIdUnique(args.CredentialId, ct),
@@ -62,7 +62,7 @@ public class Fido2WebAuthnCeremonyService : IWebAuthnCeremonyService {
 
     public WebAuthnAssertionOptions CreateAssertionOptions(IReadOnlyList<byte[]> allowCredentialIds) {
         var allow = allowCredentialIds.Select(id => new PublicKeyCredentialDescriptor(id)).ToList();
-        var options = _fido2.GetAssertionOptions(new GetAssertionOptionsParams {
+        var options = _fido2.ForCurrentRequest().GetAssertionOptions(new GetAssertionOptionsParams {
             AllowedCredentials = allow,
             UserVerification = UserVerificationRequirement.Preferred,
         });
@@ -77,7 +77,7 @@ public class Fido2WebAuthnCeremonyService : IWebAuthnCeremonyService {
                 return null;
             }
 
-            var result = await _fido2.MakeAssertionAsync(new MakeAssertionParams {
+            var result = await _fido2.ForCurrentRequest().MakeAssertionAsync(new MakeAssertionParams {
                 AssertionResponse = response,
                 OriginalOptions = options,
                 StoredPublicKey = storedCredential.PublicKey,

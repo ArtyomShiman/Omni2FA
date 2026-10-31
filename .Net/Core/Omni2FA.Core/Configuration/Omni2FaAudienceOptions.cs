@@ -48,4 +48,10 @@ public class Omni2FaAudienceOptions {
     /// only an authenticated user (the host's default policy).
     /// </summary>
     public string? AuthorizationPolicy { get; set; }
+
+    /// <summary>Own relying-party id; null shares <see cref="WebAuthnOptions.RelyingPartyId"/>.</summary>
+    public string? WebAuthnRelyingPartyId { get; set; }
+
+    /// <summary>Origins for <see cref="WebAuthnRelyingPartyId"/>, with scheme and port.</summary>
+    public IList<string>? WebAuthnOrigins { get; set; }
 }

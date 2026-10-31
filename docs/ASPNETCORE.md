@@ -306,6 +306,27 @@ already require a session.
 past the default must set a route prefix. All four are `ValidateOnStart` checks: a duplicate subject
 prefix silently merges two populations' 2FA methods, which is not something to discover in production.
 
+**Passkeys across hosts.** All audiences share `WebAuthn.RelyingPartyId` by default, which is right when
+they live on one host, or when one host is a parent of the other and a passkey should work on both: list
+every origin in `WebAuthn.Origins`. Audiences on unrelated hosts, or ones that should not share passkeys,
+set `WebAuthnRelyingPartyId` and `WebAuthnOrigins` on the audience:
+
+```csharp
+o.WebAuthn.RelyingPartyId = "admin.example.com";
+o.WebAuthn.Origins = ["https://admin.example.com"];
+
+o.AspNetCore.Audiences.Add(new Omni2FaAudienceOptions {
+    Name = "customer",
+    RoutePrefix = "/api/portal/2fa",
+    SubjectPrefix = "customer:",
+    WebAuthnRelyingPartyId = "example.com",
+    WebAuthnOrigins = ["https://example.com"],
+});
+```
+
+The id is checked at startup: each origin must be on it or below it, and a single-label id such as
+`localhost` covers only itself, because browsers refuse it for `admin.localhost`.
+
 **Single-population hosts are unaffected.** The default audience is implicit — mounted at
 `AspNetCore.RoutePrefix`, no namespace, ids stored exactly as before. `MapOmni2Fa()` with no argument
 keeps its old behaviour, and endpoint names stay bare (`listMethods`); only additional mounts suffix

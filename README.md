@@ -279,6 +279,7 @@ Single-login apps ignore all of this: the default audience is implicit and nothi
 | `Totp.Issuer` | `Omni2FA` | Name shown in authenticator apps |
 | `Email.Smtp.*` / `Email.BackgroundDelivery` | — / `true` | SMTP transport; codes sent on a background worker by default |
 | `WebAuthn.RelyingPartyId` / `Origins` | `localhost` / `http://localhost:5173` | Must match your real hostname (HTTPS off-localhost) |
+| `AspNetCore.Audiences[].WebAuthnRelyingPartyId` / `WebAuthnOrigins` | unset (shares `WebAuthn`) | Set both when an audience lives on its own host |
 | `WebAuthn.MaxCredentialsPerUser` | 3 | Passkey cap per user |
 | `RateLimit.{PermitLimit,Window}` | 20 / 1 min | Per-IP limit on verify/enroll endpoints |
 | `AspNetCore.AllowDisablingLastMethod` | `true` | Set `false` to forbid removing the last method |

@@ -2,6 +2,25 @@
 
 All notable changes to Omni2FA will be documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [SemVer](https://semver.org/).
 
+## [0.10.3] — 2026-10-31 (.NET packages only)
+
+Audiences can now live on different hosts and still use passkeys. Staff on `admin.example.com` and
+customers on `example.com` had to share one relying party, which only works when one host is a
+parent of the other, and never on `admin.localhost` + `localhost`: the browser refuses `localhost`
+as an id for its subdomain. Nothing on the wire changes and the npm packages stay at `0.10.3`.
+
+### Added
+- **`WebAuthnRelyingPartyId` and `WebAuthnOrigins` on `Omni2FaAudienceOptions`.** Set both to give an
+  audience its own relying party; leave both out to share `WebAuthn.RelyingPartyId`, which is how every
+  existing host keeps working. Setting one without the other, or an origin outside the id, fails at
+  startup.
+- **`IFido2Selector`** picks the Fido2 instance from the audience in the endpoint metadata. Replaceable
+  via DI.
+
+### Changed
+- `Fido2WebAuthnCeremonyService` takes `IFido2Selector` instead of `IFido2`. Only a host that constructs
+  or subclasses it needs a change; a replaced `IFido2` registration still serves the shared relying party.
+
 ## [0.10.3] — 2026-08-18 (npm packages only)
 
 A 2FA login no longer dies when the browser reclaims the tab. Reported from an iPhone 7: the user

@@ -36,6 +36,8 @@ public static class ServiceCollectionExtensions {
             .Validate(HasUniqueAudienceRoutePrefixes, "Each Omni2Fa audience needs its own RoutePrefix — two mounts on the same path collide.")
             .Validate(HasUniqueAudienceSubjectPrefixes, "Each Omni2Fa audience needs its own SubjectPrefix — sharing one merges two populations' 2FA methods.")
             .Validate(NonDefaultAudiencesHaveRoutePrefix, "Every Omni2Fa audience other than 'default' must set RoutePrefix (the default one inherits Omni2Fa:AspNetCore:RoutePrefix).")
+            .Validate(AudienceRelyingPartiesAreComplete, "An Omni2Fa audience must set WebAuthnRelyingPartyId and WebAuthnOrigins together.")
+            .Validate(AudienceOriginsMatchRelyingParty, "Each Omni2Fa audience's WebAuthnOrigins must be on its WebAuthnRelyingPartyId or a subdomain of it; a single-label id such as 'localhost' covers only itself.")
             .Validate(o => o.StepUp.GraceWindow >= TimeSpan.Zero, "Omni2Fa:StepUp:GraceWindow must not be negative (zero means every sensitive action confirms separately).")
             .Validate(o => o.StepUp.GraceWindow <= o.StepUp.Ttl, "Omni2Fa:StepUp:GraceWindow must not exceed Omni2Fa:StepUp:Ttl — the token expires first, so the longer window is a lie.")
             .ValidateOnStart();
@@ -93,6 +95,7 @@ public static class ServiceCollectionExtensions {
                 Origins = webAuthn.Origins.ToHashSet(StringComparer.Ordinal),
             });
         });
+        services.TryAddSingleton<IFido2Selector, AudienceFido2Selector>();
         services.TryAddSingleton<IWebAuthnCeremonyService, Fido2WebAuthnCeremonyService>();
         services.AddScoped<IWebAuthnEnrollmentService, WebAuthnEnrollmentService>();
 
@@ -131,5 +134,27 @@ public static class ServiceCollectionExtensions {
         return options.AspNetCore.Audiences.All(a =>
             string.Equals(a.Name, Omni2FaAudienceOptions.DefaultName, StringComparison.OrdinalIgnoreCase)
             || !string.IsNullOrWhiteSpace(a.RoutePrefix));
+    }
+
+    private static bool AudienceRelyingPartiesAreComplete(Omni2FaOptions options) {
+        return options.AspNetCore.Audiences.All(a =>
+            string.IsNullOrWhiteSpace(a.WebAuthnRelyingPartyId) == (a.WebAuthnOrigins is not { Count: > 0 }));
+    }
+
+    private static bool AudienceOriginsMatchRelyingParty(Omni2FaOptions options) {
+        return options.AspNetCore.Audiences
+            .Where(a => !string.IsNullOrWhiteSpace(a.WebAuthnRelyingPartyId) && a.WebAuthnOrigins is not null)
+            .All(a => a.WebAuthnOrigins!.All(origin => IsOriginOfRelyingParty(origin, a.WebAuthnRelyingPartyId!)));
+    }
+
+    private static bool IsOriginOfRelyingParty(string origin, string relyingPartyId) {
+        if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri)) {
+            return false;
+        }
+
+        var isExactHost = string.Equals(uri.Host, relyingPartyId, StringComparison.OrdinalIgnoreCase);
+        var isMultiLabelId = relyingPartyId.Contains('.');
+        var isSubdomain = isMultiLabelId && uri.Host.EndsWith($".{relyingPartyId}", StringComparison.OrdinalIgnoreCase);
+        return isExactHost || isSubdomain;
     }
 }
