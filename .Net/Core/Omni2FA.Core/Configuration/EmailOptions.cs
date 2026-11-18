@@ -15,6 +15,12 @@ public class EmailOptions {
     public TimeSpan ResendCooldown { get; set; } = TimeSpan.FromSeconds(60);
 
     /// <summary>
+    /// How many wrong codes one emailed code tolerates. After that the code is dead, even if the right
+    /// one arrives, and the user has to request a new one.
+    /// </summary>
+    public int MaxVerifyAttempts { get; set; } = 5;
+
+    /// <summary>
     /// When true (default), OTP emails are queued and sent on a background worker so the issuing
     /// endpoint returns without waiting on SMTP; delivery failures are logged, not returned to the
     /// caller. Set false to send inline (awaited) — slower responses, but SMTP errors surface.

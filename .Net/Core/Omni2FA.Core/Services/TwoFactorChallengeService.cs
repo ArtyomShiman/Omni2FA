@@ -24,6 +24,7 @@ public class TwoFactorChallengeService : ITwoFactorChallengeService {
     private readonly IPreAuthTokenIssuer _preAuth;
     private readonly TimeSpan _webAuthnTtl;
     private readonly TimeSpan _graceWindow;
+    private readonly TotpOptions _totpOptions;
 
     public TwoFactorChallengeService(
         ITwoFactorMethodStore methods,
@@ -45,6 +46,7 @@ public class TwoFactorChallengeService : ITwoFactorChallengeService {
         _preAuth = preAuth;
         _webAuthnTtl = options.Value.AspNetCore.EnrollmentTtl;
         _graceWindow = options.Value.StepUp.GraceWindow;
+        _totpOptions = options.Value.Totp;
     }
 
     public async Task<Result<ChallengeStartResponse>> StartAsync(string userId, ChallengeStartRequest request, CancellationToken cancellationToken = default) {
@@ -152,7 +154,7 @@ public class TwoFactorChallengeService : ITwoFactorChallengeService {
         }
 
         var verified = method.Type switch {
-            TwoFactorMethodType.Totp => VerifyTotp(method, request.Code),
+            TwoFactorMethodType.Totp => await VerifyTotpAsync(userId, method, request.Code, cancellationToken).ConfigureAwait(false),
             TwoFactorMethodType.Email => await VerifyEmailAsync(userId, method, request.Code, cancellationToken).ConfigureAwait(false),
             _ => false,
         };
@@ -222,12 +224,42 @@ public class TwoFactorChallengeService : ITwoFactorChallengeService {
         });
     }
 
-    private bool VerifyTotp(TwoFactorMethod method, string? code) {
+    /// <summary>
+    /// TOTP has no ceremony of its own, so wrong codes are counted on a login challenge row opened at the
+    /// first one. It lives for <see cref="TotpOptions.AttemptWindow"/>, and while it is full nothing passes.
+    /// </summary>
+    private async Task<bool> VerifyTotpAsync(string userId, TwoFactorMethod method, string? code, CancellationToken cancellationToken) {
         if (method.TotpSecret is null || code is null) {
             return false;
         }
+
+        var wrongCodes = await _challenges.GetActiveLoginChallengeAsync(userId, method.Id, cancellationToken).ConfigureAwait(false);
+        if (wrongCodes is not null && wrongCodes.FailedAttempts >= _totpOptions.MaxVerifyAttempts) {
+            return false;
+        }
+
         var secret = _protector.Unprotect(method.TotpSecret);
-        return _totp.ValidateCode(secret, code);
+        if (_totp.ValidateCode(secret, code)) {
+            if (wrongCodes is not null) {
+                await _challenges.MarkConsumedAsync(wrongCodes, cancellationToken).ConfigureAwait(false);
+            }
+            return true;
+        }
+
+        if (wrongCodes is null) {
+            var now = DateTime.UtcNow;
+            wrongCodes = new TwoFactorChallenge {
+                Id = Guid.NewGuid(),
+                UserId = userId,
+                Kind = TwoFactorChallengeKind.Login,
+                MethodId = method.Id,
+                CreatedAt = now,
+                ExpiresAt = now.Add(_totpOptions.AttemptWindow),
+            };
+            await _challenges.AddAsync(wrongCodes, cancellationToken).ConfigureAwait(false);
+        }
+        await _challenges.RecordFailedAttemptAsync(wrongCodes, cancellationToken).ConfigureAwait(false);
+        return false;
     }
 
     private async Task<bool> VerifyEmailAsync(string userId, TwoFactorMethod method, string? code, CancellationToken cancellationToken) {

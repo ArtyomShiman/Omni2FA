@@ -24,6 +24,7 @@ public class EmailOtpService : IEmailOtpService {
         challenge.EmailOtpHash = OtpHelpers.HashOtp(code);
         challenge.CreatedAt = now;
         challenge.ExpiresAt = now.Add(_options.Ttl);
+        challenge.FailedAttempts = 0;
 
         var message = await _builder.BuildOtpMessageAsync(email, code, _options.Ttl, cancellationToken).ConfigureAwait(false);
         await _dispatcher.SendAsync(message, cancellationToken).ConfigureAwait(false);
@@ -31,6 +32,9 @@ public class EmailOtpService : IEmailOtpService {
 
     public bool Verify(TwoFactorChallenge challenge, string code) {
         if (challenge.EmailOtpHash is null || challenge.ExpiresAt <= DateTime.UtcNow) {
+            return false;
+        }
+        if (challenge.FailedAttempts >= _options.MaxVerifyAttempts) {
             return false;
         }
         var normalized = code.Trim().Replace(" ", "", StringComparison.Ordinal);

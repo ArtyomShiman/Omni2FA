@@ -22,4 +22,13 @@ public class TotpOptions {
     /// of the current step. Higher values widen the window but increase brute-force surface.
     /// </summary>
     public int ToleranceSteps { get; set; } = 1;
+
+    /// <summary>
+    /// How many wrong codes a method tolerates within <see cref="AttemptWindow"/>. After that every code
+    /// is rejected, the right one included, until the window that began at the first wrong code is over.
+    /// </summary>
+    public int MaxVerifyAttempts { get; set; } = 5;
+
+    /// <summary>How long wrong codes are counted together, from the first one.</summary>
+    public TimeSpan AttemptWindow { get; set; } = TimeSpan.FromMinutes(5);
 }

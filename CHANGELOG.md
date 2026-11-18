@@ -2,6 +2,19 @@
 
 All notable changes to Omni2FA will be documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [SemVer](https://semver.org/).
 
+## [0.10.4] — 2026-11-18 (.NET packages only)
+
+Codes can no longer be guessed without limit. The only brake on wrong codes was the per-IP rate limit:
+an emailed code counted its failures and never looked at the count, and a TOTP method did not count at
+all. Nothing on the wire changes and the npm packages stay at `0.10.3`.
+
+### Changed
+- **An emailed code dies after `Email.MaxVerifyAttempts` wrong tries** (default 5), for login and for
+  enrollment. The answer stays `INVALID_CODE`; a resent code starts a fresh count.
+- **A TOTP method rejects every code after `Totp.MaxVerifyAttempts` wrong ones** (default 5) until
+  `Totp.AttemptWindow` (default 5 minutes) has passed since the first of them. The count lives on a login
+  challenge row, so there is no schema change and it holds across instances.
+
 ## [0.10.3] — 2026-10-31 (.NET packages only)
 
 Audiences can now live on different hosts and still use passkeys. Staff on `admin.example.com` and
