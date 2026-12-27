@@ -6,4 +6,7 @@
     <Project Path="src/Omni2FA.AspNetCore.EntityFrameworkCore/Omni2FA.AspNetCore.EntityFrameworkCore.csproj" />
     <Project Path="src/Omni2FA.AspNetCore/Omni2FA.AspNetCore.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Omni2FA.Tests/Omni2FA.Tests.csproj" />
+  </Folder>
 </Solution>

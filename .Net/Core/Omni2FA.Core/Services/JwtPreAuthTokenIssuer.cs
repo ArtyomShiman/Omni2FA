@@ -9,27 +9,17 @@ using Omni2FA.Core.Services.Interfaces;
 
 namespace Omni2FA.Core.Services;
 
-/// <summary>
-/// JWT-based <see cref="IPreAuthTokenIssuer"/>. HMAC-SHA256 signed, stateless — validation
-/// does not touch the database.
-/// </summary>
+/// <summary>Stateless HS256 JWTs.</summary>
 public class JwtPreAuthTokenIssuer : IPreAuthTokenIssuer {
-    /// <summary>Claim used to disambiguate Omni2FA pre-auth tokens from regular session tokens.</summary>
     public const string PurposeClaim = "omni2fa_purpose";
 
-    /// <summary>Value of <see cref="PurposeClaim"/> for pre-auth (challenge-pending) tokens.</summary>
     public const string PurposeValue = "2fa-pending";
 
-    /// <summary>Value of <see cref="PurposeClaim"/> for verified-handoff tokens (challenge passed).</summary>
     public const string PurposeVerifiedValue = "2fa-verified";
 
-    /// <summary>Value of <see cref="PurposeClaim"/> for step-up (action-confirmation) tokens.</summary>
     public const string PurposeStepUpValue = "2fa-stepup";
 
-    /// <summary>
-    /// Claim carrying the end of a step-up token's grace window as a NumericDate. Present only when the
-    /// host configured <see cref="StepUpOptions.GraceWindow"/>; absent means single-use from issue.
-    /// </summary>
+    /// <summary>Grace window end, NumericDate. Absent = single-use.</summary>
     public const string GraceUntilClaim = "omni2fa_grace_until";
 
     private readonly PreAuthOptions _options;
@@ -38,9 +28,7 @@ public class JwtPreAuthTokenIssuer : IPreAuthTokenIssuer {
     private readonly SigningCredentials _signingCredentials;
     private readonly TokenValidationParameters _validationParameters;
     private readonly JwtSecurityTokenHandler _handler = new() {
-        // Read claims as-is — we look up 'sub' directly. Without this the static
-        // DefaultInboundClaimTypeMap rewrites 'sub' to ClaimTypes.NameIdentifier
-        // and the lookup misses it.
+        // Keep sub unmapped.
         MapInboundClaims = false,
     };
 
@@ -58,6 +46,7 @@ public class JwtPreAuthTokenIssuer : IPreAuthTokenIssuer {
             ValidAudience = _options.Audience,
             ValidateLifetime = true,
             ValidateIssuerSigningKey = true,
+            ValidAlgorithms = new[] { SecurityAlgorithms.HmacSha256 },
             IssuerSigningKey = signingKey,
             ClockSkew = TimeSpan.Zero,
         };
@@ -71,37 +60,36 @@ public class JwtPreAuthTokenIssuer : IPreAuthTokenIssuer {
         if (_stepUpGraceWindow <= TimeSpan.Zero) {
             return CreateSignedToken(userId, PurposeStepUpValue, _stepUpTtl);
         }
-        // In the token, not a per-user record: only the browser that confirmed can reuse it.
+        // In the token, not per user: other sessions must not inherit it.
         var graceUntil = DateTimeOffset.UtcNow.Add(_stepUpGraceWindow).ToUnixTimeSeconds();
         var graceClaim = new Claim(GraceUntilClaim, graceUntil.ToString(CultureInfo.InvariantCulture), ClaimValueTypes.Integer64);
         return CreateSignedToken(userId, PurposeStepUpValue, _stepUpTtl, graceClaim);
     }
 
-    public string? ValidateAndGetUserId(string token) => Validate(token, PurposeValue);
-
-    public string? ValidateVerified(string token) => Validate(token, PurposeVerifiedValue);
-
-    public StepUpTokenClaims? ValidateStepUp(string token) {
-        if (string.IsNullOrWhiteSpace(token)) {
-            return null;
-        }
-        try {
-            var principal = _handler.ValidateToken(token, _validationParameters, out var validated);
-            if (principal.FindFirst(PurposeClaim)?.Value != PurposeStepUpValue) {
-                return null;
-            }
-            var sub = principal.FindFirst(JwtRegisteredClaimNames.Sub)?.Value;
-            var jti = principal.FindFirst(JwtRegisteredClaimNames.Jti)?.Value;
-            if (string.IsNullOrWhiteSpace(sub) || string.IsNullOrWhiteSpace(jti)) {
-                return null;
-            }
-            return new StepUpTokenClaims(sub, jti, validated.ValidTo, ReadGraceUntil(principal));
-        } catch {
-            return null;
-        }
+    public string? ValidateAndGetUserId(string token) {
+        return Validate(token, PurposeValue, out _)?.FindFirst(JwtRegisteredClaimNames.Sub)?.Value;
     }
 
-    /// <summary>Read the grace-window claim, if the token carries one. Anything unparseable reads as absent (single-use).</summary>
+    public VerifiedTokenClaims? ReadVerified(string token) {
+        var principal = Validate(token, PurposeVerifiedValue, out var expiresAt);
+        if (principal is null) {
+            return null;
+        }
+        return new VerifiedTokenClaims(ReadClaim(principal, JwtRegisteredClaimNames.Sub), ReadClaim(principal, JwtRegisteredClaimNames.Jti), expiresAt);
+    }
+
+    public StepUpTokenClaims? ValidateStepUp(string token) {
+        var principal = Validate(token, PurposeStepUpValue, out var expiresAt);
+        if (principal is null) {
+            return null;
+        }
+        return new StepUpTokenClaims(ReadClaim(principal, JwtRegisteredClaimNames.Sub), ReadClaim(principal, JwtRegisteredClaimNames.Jti), expiresAt, ReadGraceUntil(principal));
+    }
+
+    private static string ReadClaim(ClaimsPrincipal principal, string type) {
+        return principal.FindFirst(type)?.Value ?? string.Empty;
+    }
+
     private static DateTime? ReadGraceUntil(ClaimsPrincipal principal) {
         var raw = principal.FindFirst(GraceUntilClaim)?.Value;
         if (!long.TryParse(raw, CultureInfo.InvariantCulture, out var epoch)) {
@@ -110,7 +98,6 @@ public class JwtPreAuthTokenIssuer : IPreAuthTokenIssuer {
         return DateTimeOffset.FromUnixTimeSeconds(epoch).UtcDateTime;
     }
 
-    /// <summary>Build, sign, and encode a JWT for the user carrying the given purpose claim and lifetime.</summary>
     private PreAuthTokenInfo CreateSignedToken(string userId, string purpose, TimeSpan ttl, Claim? extraClaim = null) {
         if (string.IsNullOrWhiteSpace(userId)) {
             throw new ArgumentException("userId must not be empty.", nameof(userId));
@@ -136,18 +123,24 @@ public class JwtPreAuthTokenIssuer : IPreAuthTokenIssuer {
         return new PreAuthTokenInfo(encoded, expires);
     }
 
-    private string? Validate(string token, string requiredPurpose) {
+    private ClaimsPrincipal? Validate(string token, string requiredPurpose, out DateTime expiresAt) {
+        expiresAt = default;
         if (string.IsNullOrWhiteSpace(token)) {
             return null;
         }
         try {
-            var principal = _handler.ValidateToken(token, _validationParameters, out _);
-            // Both kinds share signature/issuer/audience — the purpose claim keeps them apart.
+            var principal = _handler.ValidateToken(token, _validationParameters, out var validated);
+            // Same key for all token kinds; only the purpose differs.
             if (principal.FindFirst(PurposeClaim)?.Value != requiredPurpose) {
                 return null;
             }
-            var sub = principal.FindFirst(JwtRegisteredClaimNames.Sub)?.Value;
-            return string.IsNullOrWhiteSpace(sub) ? null : sub;
+            var hasSubject = !string.IsNullOrWhiteSpace(ReadClaim(principal, JwtRegisteredClaimNames.Sub));
+            var hasId = !string.IsNullOrWhiteSpace(ReadClaim(principal, JwtRegisteredClaimNames.Jti));
+            if (!hasSubject || !hasId) {
+                return null;
+            }
+            expiresAt = validated.ValidTo;
+            return principal;
         } catch {
             return null;
         }

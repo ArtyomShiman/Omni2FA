@@ -11,7 +11,6 @@ using Omni2FA.Core.Stores;
 
 namespace Omni2FA.Core.Services;
 
-/// <summary>Default recovery-code service — generates, regenerates, verifies, and wipes one-time codes.</summary>
 public class RecoveryCodeService : IRecoveryCodeService {
     private readonly IRecoveryCodeStore _store;
     private readonly IOmni2FaAuditSink _audit;
@@ -42,21 +41,22 @@ public class RecoveryCodeService : IRecoveryCodeService {
     }
 
     public async Task<Result<VerifySuccessResponse>> VerifyAsync(string userId, RecoveryCodeVerifyRequest request, CancellationToken cancellationToken = default) {
-        var hash = RecoveryCodeHelpers.Hash(request.RecoveryCode);
-        var all = await _store.ListByUserAsync(userId, cancellationToken).ConfigureAwait(false);
-        var match = all.FirstOrDefault(c => c.CodeHash == hash);
-        if (match is null) {
+        if (string.IsNullOrWhiteSpace(request.RecoveryCode)) {
             return Result<VerifySuccessResponse>.Failure(Omni2FaErrorCodes.RecoveryCodeInvalid);
         }
-        if (match.UsedAt is not null) {
-            return Result<VerifySuccessResponse>.Failure(Omni2FaErrorCodes.RecoveryCodeUsed);
+        var all = await _store.ListByUserAsync(userId, cancellationToken).ConfigureAwait(false);
+        var hashes = all.Select(c => c.CodeHash).ToList();
+        var index = RecoveryCodeHelpers.FindMatch(request.RecoveryCode, hashes);
+        if (index < 0) {
+            return Result<VerifySuccessResponse>.Failure(Omni2FaErrorCodes.RecoveryCodeInvalid);
         }
 
-        await _store.MarkUsedAsync(match, cancellationToken).ConfigureAwait(false);
-        await _store.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        var isFirstUse = await _store.TryMarkUsedAsync(all[index].Id, cancellationToken).ConfigureAwait(false);
+        if (!isFirstUse) {
+            return Result<VerifySuccessResponse>.Failure(Omni2FaErrorCodes.RecoveryCodeUsed);
+        }
         await _audit.RecordAsync(new Omni2FaAuditEvent { Type = Omni2FaAuditEventType.RecoveryCodeUsed, UserId = userId }, cancellationToken).ConfigureAwait(false);
 
-        // Same verified-handoff token as method verify — recovery-code login isn't a special case for the host.
         var handoff = _preAuth.IssueVerified(userId);
         return Result<VerifySuccessResponse>.Success(new VerifySuccessResponse {
             UserId = userId,
@@ -71,6 +71,7 @@ public class RecoveryCodeService : IRecoveryCodeService {
 
     private async Task<IReadOnlyList<string>> GenerateAndSaveAsync(string userId, CancellationToken cancellationToken) {
         var now = DateTime.UtcNow;
+        var salt = RecoveryCodeHelpers.GenerateSalt();
         var plaintext = new List<string>(_count);
         var entities = new List<RecoveryCode>(_count);
         for (var i = 0; i < _count; i++) {
@@ -79,7 +80,7 @@ public class RecoveryCodeService : IRecoveryCodeService {
             entities.Add(new RecoveryCode {
                 Id = Guid.NewGuid(),
                 UserId = userId,
-                CodeHash = RecoveryCodeHelpers.Hash(code),
+                CodeHash = RecoveryCodeHelpers.Hash(code, salt),
                 CreatedAt = now,
             });
         }

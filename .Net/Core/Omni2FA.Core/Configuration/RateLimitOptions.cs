@@ -1,16 +1,14 @@
 namespace Omni2FA.Core.Configuration;
 
-/// <summary>
-/// Rate-limit settings for the sensitive endpoints (verify, resend, recovery-code, enroll confirm).
-/// Partitioned by client IP. Default: 20 attempts per minute per IP.
-/// </summary>
+/// <summary>Per-IP fixed-window limit on code endpoints. IPv6 is keyed by /64.</summary>
 public class RateLimitOptions {
-    /// <summary>Master switch. Set false to disable Omni2FA's built-in limiter (e.g. when fronted by an external one).</summary>
+    /// <summary>Disables the per-IP limiter only.</summary>
     public bool Enabled { get; set; } = true;
 
-    /// <summary>Max attempts allowed per IP within <see cref="Window"/>.</summary>
     public int PermitLimit { get; set; } = 20;
 
-    /// <summary>Length of the fixed window.</summary>
     public TimeSpan Window { get; set; } = TimeSpan.FromMinutes(1);
+
+    /// <summary>Wrong codes per method per UTC day; a correct code resets it. Independent of <see cref="Enabled"/>.</summary>
+    public int MaxWrongCodesPerDay { get; set; } = 100;
 }

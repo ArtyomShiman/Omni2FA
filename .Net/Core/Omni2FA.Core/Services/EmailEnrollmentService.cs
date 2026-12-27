@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Options;
+using Omni2FA.Core.Configuration;
 using Omni2FA.Core.Dtos;
 using Omni2FA.Core.Entities;
 using Omni2FA.Core.Enums;
@@ -8,22 +10,24 @@ using Omni2FA.Core.Stores;
 
 namespace Omni2FA.Core.Services;
 
-/// <summary>Default Email OTP enrollment ceremony — start (emails a code), confirm (validates), resend.</summary>
 public class EmailEnrollmentService : IEmailEnrollmentService {
     private readonly ITwoFactorMethodStore _methods;
     private readonly ITwoFactorChallengeStore _challenges;
     private readonly IEmailOtpService _emailOtp;
     private readonly IEnrollmentFinalizer _finalizer;
+    private readonly int _maxVerifyAttempts;
 
     public EmailEnrollmentService(
         ITwoFactorMethodStore methods,
         ITwoFactorChallengeStore challenges,
         IEmailOtpService emailOtp,
-        IEnrollmentFinalizer finalizer) {
+        IEnrollmentFinalizer finalizer,
+        IOptions<Omni2FaOptions> options) {
         _methods = methods;
         _challenges = challenges;
         _emailOtp = emailOtp;
         _finalizer = finalizer;
+        _maxVerifyAttempts = options.Value.Email.MaxVerifyAttempts;
     }
 
     public async Task<Result<EmailEnrollStartResponse>> StartAsync(string userId, string? email, CancellationToken cancellationToken = default) {
@@ -37,6 +41,14 @@ public class EmailEnrollmentService : IEmailEnrollmentService {
         }
 
         email = email.Trim();
+        var pending = await _challenges.GetLatestActiveAsync(userId, TwoFactorChallengeKind.EnrollEmail, cancellationToken).ConfigureAwait(false);
+        if (pending is not null && DateTime.UtcNow < _emailOtp.ResendAvailableAt(pending)) {
+            var isSameAddress = string.Equals(pending.EmailAddress, email, StringComparison.OrdinalIgnoreCase);
+            return isSameAddress
+                ? Result<EmailEnrollStartResponse>.Success(BuildResponse(pending))
+                : Result<EmailEnrollStartResponse>.Failure(Omni2FaErrorCodes.TooManyAttempts);
+        }
+
         var challenge = new TwoFactorChallenge {
             Id = Guid.NewGuid(),
             UserId = userId,
@@ -55,9 +67,12 @@ public class EmailEnrollmentService : IEmailEnrollmentService {
             return Result<MethodCreatedResponse>.Failure(Omni2FaErrorCodes.ChallengeNotFound);
         }
 
-        if (!_emailOtp.Verify(challenge, request.Code)) {
-            await _challenges.RecordFailedAttemptAsync(challenge, cancellationToken).ConfigureAwait(false);
+        var isReserved = await _challenges.TryReserveAttemptAsync(challenge.Id, _maxVerifyAttempts, cancellationToken).ConfigureAwait(false);
+        if (!isReserved || !_emailOtp.Verify(challenge, request.Code)) {
             return Result<MethodCreatedResponse>.Failure(Omni2FaErrorCodes.InvalidCode);
+        }
+        if (!await _challenges.TryConsumeAsync(challenge.Id, cancellationToken).ConfigureAwait(false)) {
+            return Result<MethodCreatedResponse>.Failure(Omni2FaErrorCodes.ChallengeNotFound);
         }
 
         var method = new TwoFactorMethod {
@@ -70,7 +85,6 @@ public class EmailEnrollmentService : IEmailEnrollmentService {
             EmailAddress = challenge.EmailAddress,
         };
         await _methods.AddAsync(method, cancellationToken).ConfigureAwait(false);
-        await _challenges.MarkConsumedAsync(challenge, cancellationToken).ConfigureAwait(false);
         await _methods.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
 
         var response = await _finalizer.FinalizeAsync(userId, method, cancellationToken).ConfigureAwait(false);

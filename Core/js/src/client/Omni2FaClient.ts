@@ -125,9 +125,7 @@ export class Omni2FaClient implements IOmni2FaClient {
     }
 
     setSessionToken(token: string | null): void {
-        // Only on sign-out: a login grants its own confirmation just before the host sets the session,
-        // and clearing unconditionally here would throw that away. Swapping users is safe without it —
-        // the server binds every token to its subject and rejects it for anyone else.
+        // Only on sign-out: a session refresh must keep the confirmation.
         if (token === null || token.length === 0) {
             this.clearStepUpToken();
         }
@@ -271,10 +269,6 @@ export class Omni2FaClient implements IOmni2FaClient {
 
     async verifyChallenge(request: ChallengeVerifyRequest): Promise<ClientCall<VerifySuccessResponse>> {
         const { data, error, response } = await this.inner.POST('/challenge/verify', { body: request });
-        // The login just proved 2FA — carry that into the step-up barrier if the backend grants it.
-        if (data?.stepUpToken !== undefined) {
-            this.cacheStepUpToken(data.stepUpToken, data.stepUpGraceUntil);
-        }
         return this.toCall(data, error, response);
     }
 

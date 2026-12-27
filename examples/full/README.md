@@ -11,7 +11,7 @@ with any enrolled method, manage methods.
 ## Prerequisites
 
 - **Node.js** 20 or newer
-- **.NET 8 SDK**
+- **.NET 10 SDK**
 - **A local SMTP catcher** — only needed to receive Email OTP codes. [Mailpit](https://github.com/axllent/mailpit) is the easy default:
   ```bash
   docker run -d -p 1025:1025 -p 8025:8025 axllent/mailpit

@@ -12,7 +12,6 @@ using Omni2FA.Core.Stores;
 
 namespace Omni2FA.Core.Services;
 
-/// <summary>Default WebAuthn enrollment ceremony — start (issues creation options) and confirm (verifies attestation).</summary>
 public class WebAuthnEnrollmentService : IWebAuthnEnrollmentService {
     private readonly ITwoFactorMethodStore _methods;
     private readonly ITwoFactorChallengeStore _challenges;
@@ -79,8 +78,10 @@ public class WebAuthnEnrollmentService : IWebAuthnEnrollmentService {
             async (credentialId, ct) => !await _methods.WebAuthnCredentialExistsAsync(credentialId, ct).ConfigureAwait(false),
             cancellationToken).ConfigureAwait(false);
         if (credential is null) {
-            await _challenges.RecordFailedAttemptAsync(challenge, cancellationToken).ConfigureAwait(false);
             return Result<MethodCreatedResponse>.Failure(Omni2FaErrorCodes.WebAuthnVerificationFailed);
+        }
+        if (!await _challenges.TryConsumeAsync(challenge.Id, cancellationToken).ConfigureAwait(false)) {
+            return Result<MethodCreatedResponse>.Failure(Omni2FaErrorCodes.ChallengeNotFound);
         }
 
         var method = new TwoFactorMethod {
@@ -96,7 +97,6 @@ public class WebAuthnEnrollmentService : IWebAuthnEnrollmentService {
             WebAuthnAaguid = credential.Aaguid,
         };
         await _methods.AddAsync(method, cancellationToken).ConfigureAwait(false);
-        await _challenges.MarkConsumedAsync(challenge, cancellationToken).ConfigureAwait(false);
         await _methods.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
 
         var response = await _finalizer.FinalizeAsync(userId, method, cancellationToken).ConfigureAwait(false);

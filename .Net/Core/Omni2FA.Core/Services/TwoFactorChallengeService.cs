@@ -14,6 +14,8 @@ using Omni2FA.Core.Stores;
 namespace Omni2FA.Core.Services;
 
 public class TwoFactorChallengeService : ITwoFactorChallengeService {
+    public const string AttemptLimitDetail = "attempt-limit";
+
     private readonly ITwoFactorMethodStore _methods;
     private readonly ITwoFactorChallengeStore _challenges;
     private readonly ITotpService _totp;
@@ -24,7 +26,8 @@ public class TwoFactorChallengeService : ITwoFactorChallengeService {
     private readonly IPreAuthTokenIssuer _preAuth;
     private readonly TimeSpan _webAuthnTtl;
     private readonly TimeSpan _graceWindow;
-    private readonly TotpOptions _totpOptions;
+    private readonly IVerificationGuard _guard;
+    private readonly int _maxEmailAttempts;
 
     public TwoFactorChallengeService(
         ITwoFactorMethodStore methods,
@@ -35,6 +38,7 @@ public class TwoFactorChallengeService : ITwoFactorChallengeService {
         IWebAuthnCeremonyService webAuthn,
         IOmni2FaAuditSink audit,
         IPreAuthTokenIssuer preAuth,
+        IVerificationGuard guard,
         IOptions<Omni2FaOptions> options) {
         _methods = methods;
         _challenges = challenges;
@@ -46,7 +50,8 @@ public class TwoFactorChallengeService : ITwoFactorChallengeService {
         _preAuth = preAuth;
         _webAuthnTtl = options.Value.AspNetCore.EnrollmentTtl;
         _graceWindow = options.Value.StepUp.GraceWindow;
-        _totpOptions = options.Value.Totp;
+        _guard = guard;
+        _maxEmailAttempts = options.Value.Email.MaxVerifyAttempts;
     }
 
     public async Task<Result<ChallengeStartResponse>> StartAsync(string userId, ChallengeStartRequest request, CancellationToken cancellationToken = default) {
@@ -96,23 +101,10 @@ public class TwoFactorChallengeService : ITwoFactorChallengeService {
         }
 
         var handoff = _preAuth.IssueVerified(userId);
-        if (_graceWindow <= TimeSpan.Zero) {
-            return Result<VerifySuccessResponse>.Success(new VerifySuccessResponse {
-                UserId = userId,
-                VerifiedToken = handoff.Token,
-                ExpiresAt = handoff.ExpiresAt,
-            });
-        }
-
-        // The login ceremony is a 2FA proof too — carry it into the barrier so the first protected page
-        // does not ask again seconds later.
-        var stepUp = _preAuth.IssueStepUp(userId);
         return Result<VerifySuccessResponse>.Success(new VerifySuccessResponse {
             UserId = userId,
             VerifiedToken = handoff.Token,
             ExpiresAt = handoff.ExpiresAt,
-            StepUpToken = stepUp.Token,
-            StepUpGraceUntil = DateTime.UtcNow.Add(_graceWindow),
         });
     }
 
@@ -134,10 +126,7 @@ public class TwoFactorChallengeService : ITwoFactorChallengeService {
         });
     }
 
-    /// <summary>
-    /// Shared verification core for login and step-up: validate the picked method's code/assertion,
-    /// mark the method used, and audit. Mints no token — callers mint the kind they need.
-    /// </summary>
+    /// <summary>Shared by login and step-up. Issues no token.</summary>
     private async Task<Result> VerifyInternalAsync(
         string userId,
         ChallengeVerifyRequest request,
@@ -153,16 +142,18 @@ public class TwoFactorChallengeService : ITwoFactorChallengeService {
             return await VerifyWebAuthnAsync(userId, method, request, successEvent, failEvent, cancellationToken).ConfigureAwait(false);
         }
 
-        var verified = method.Type switch {
-            TwoFactorMethodType.Totp => await VerifyTotpAsync(userId, method, request.Code, cancellationToken).ConfigureAwait(false),
-            TwoFactorMethodType.Email => await VerifyEmailAsync(userId, method, request.Code, cancellationToken).ConfigureAwait(false),
-            _ => false,
+        var verdict = method.Type switch {
+            TwoFactorMethodType.Totp => await VerifyTotpAsync(method, request.Code, cancellationToken).ConfigureAwait(false),
+            TwoFactorMethodType.Email => await VerifyEmailAsync(method, request.Code, cancellationToken).ConfigureAwait(false),
+            _ => CodeVerdict.Rejected,
         };
-        if (!verified) {
-            await AuditAsync(failEvent, userId, method, cancellationToken).ConfigureAwait(false);
+        if (verdict != CodeVerdict.Accepted) {
+            var detail = verdict == CodeVerdict.LimitReached ? AttemptLimitDetail : null;
+            await AuditAsync(failEvent, userId, method, cancellationToken, detail).ConfigureAwait(false);
             return Result.Failure(Omni2FaErrorCodes.InvalidCode);
         }
 
+        await _guard.ResetAsync(method, cancellationToken).ConfigureAwait(false);
         await _methods.MarkUsedAsync(method, cancellationToken).ConfigureAwait(false);
         await _methods.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         await AuditAsync(successEvent, userId, method, cancellationToken).ConfigureAwait(false);
@@ -177,7 +168,6 @@ public class TwoFactorChallengeService : ITwoFactorChallengeService {
 
         var existing = await _challenges.GetActiveLoginChallengeAsync(userId, method.Id, cancellationToken).ConfigureAwait(false);
         if (existing is not null) {
-            // Within cooldown — don't re-send, just report the live challenge to the client.
             if (DateTime.UtcNow < _emailOtp.ResendAvailableAt(existing)) {
                 return Result<ChallengeStartResponse>.Success(EmailResponse(existing));
             }
@@ -224,58 +214,42 @@ public class TwoFactorChallengeService : ITwoFactorChallengeService {
         });
     }
 
-    /// <summary>
-    /// TOTP has no ceremony of its own, so wrong codes are counted on a login challenge row opened at the
-    /// first one. It lives for <see cref="TotpOptions.AttemptWindow"/>, and while it is full nothing passes.
-    /// </summary>
-    private async Task<bool> VerifyTotpAsync(string userId, TwoFactorMethod method, string? code, CancellationToken cancellationToken) {
+    private async Task<CodeVerdict> VerifyTotpAsync(TwoFactorMethod method, string? code, CancellationToken cancellationToken) {
         if (method.TotpSecret is null || code is null) {
-            return false;
+            return CodeVerdict.Rejected;
         }
-
-        var wrongCodes = await _challenges.GetActiveLoginChallengeAsync(userId, method.Id, cancellationToken).ConfigureAwait(false);
-        if (wrongCodes is not null && wrongCodes.FailedAttempts >= _totpOptions.MaxVerifyAttempts) {
-            return false;
+        if (!await _guard.TryReserveAttemptAsync(method, cancellationToken).ConfigureAwait(false)) {
+            return CodeVerdict.LimitReached;
         }
 
         var secret = _protector.Unprotect(method.TotpSecret);
-        if (_totp.ValidateCode(secret, code)) {
-            if (wrongCodes is not null) {
-                await _challenges.MarkConsumedAsync(wrongCodes, cancellationToken).ConfigureAwait(false);
-            }
-            return true;
+        var step = _totp.FindMatchingStep(secret, code);
+        if (step is null) {
+            return CodeVerdict.Rejected;
         }
-
-        if (wrongCodes is null) {
-            var now = DateTime.UtcNow;
-            wrongCodes = new TwoFactorChallenge {
-                Id = Guid.NewGuid(),
-                UserId = userId,
-                Kind = TwoFactorChallengeKind.Login,
-                MethodId = method.Id,
-                CreatedAt = now,
-                ExpiresAt = now.Add(_totpOptions.AttemptWindow),
-            };
-            await _challenges.AddAsync(wrongCodes, cancellationToken).ConfigureAwait(false);
-        }
-        await _challenges.RecordFailedAttemptAsync(wrongCodes, cancellationToken).ConfigureAwait(false);
-        return false;
+        var isFirstUse = await _guard.TryUseTotpStepAsync(method, step.Value, cancellationToken).ConfigureAwait(false);
+        return isFirstUse ? CodeVerdict.Accepted : CodeVerdict.Rejected;
     }
 
-    private async Task<bool> VerifyEmailAsync(string userId, TwoFactorMethod method, string? code, CancellationToken cancellationToken) {
+    private async Task<CodeVerdict> VerifyEmailAsync(TwoFactorMethod method, string? code, CancellationToken cancellationToken) {
         if (code is null) {
-            return false;
+            return CodeVerdict.Rejected;
         }
-        var challenge = await _challenges.GetActiveLoginChallengeAsync(userId, method.Id, cancellationToken).ConfigureAwait(false);
+        var challenge = await _challenges.GetActiveLoginChallengeAsync(method.UserId, method.Id, cancellationToken).ConfigureAwait(false);
         if (challenge is null) {
-            return false;
+            return CodeVerdict.Rejected;
+        }
+        if (!await _challenges.TryReserveAttemptAsync(challenge.Id, _maxEmailAttempts, cancellationToken).ConfigureAwait(false)) {
+            return CodeVerdict.LimitReached;
+        }
+        if (!await _guard.TryReserveAttemptAsync(method, cancellationToken).ConfigureAwait(false)) {
+            return CodeVerdict.LimitReached;
         }
         if (!_emailOtp.Verify(challenge, code)) {
-            await _challenges.RecordFailedAttemptAsync(challenge, cancellationToken).ConfigureAwait(false);
-            return false;
+            return CodeVerdict.Rejected;
         }
-        await _challenges.MarkConsumedAsync(challenge, cancellationToken).ConfigureAwait(false);
-        return true;
+        var isFirstUse = await _challenges.TryConsumeAsync(challenge.Id, cancellationToken).ConfigureAwait(false);
+        return isFirstUse ? CodeVerdict.Accepted : CodeVerdict.Rejected;
     }
 
     private async Task<Result> VerifyWebAuthnAsync(
@@ -300,14 +274,13 @@ public class TwoFactorChallengeService : ITwoFactorChallengeService {
             SignCount = method.WebAuthnSignCount ?? 0,
         };
         var result = await _webAuthn.VerifyAssertionAsync(optionsJson, request.AssertionResponseJson, stored, cancellationToken).ConfigureAwait(false);
-        if (result is null) {
-            await _challenges.RecordFailedAttemptAsync(challenge, cancellationToken).ConfigureAwait(false);
+        var isAccepted = result is not null && await _challenges.TryConsumeAsync(challenge.Id, cancellationToken).ConfigureAwait(false);
+        if (!isAccepted) {
             await AuditAsync(failEvent, userId, method, cancellationToken).ConfigureAwait(false);
             return Result.Failure(Omni2FaErrorCodes.WebAuthnVerificationFailed);
         }
 
-        method.WebAuthnSignCount = result.SignCount;
-        await _challenges.MarkConsumedAsync(challenge, cancellationToken).ConfigureAwait(false);
+        method.WebAuthnSignCount = result!.SignCount;
         await _methods.MarkUsedAsync(method, cancellationToken).ConfigureAwait(false);
         await _methods.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         await AuditAsync(successEvent, userId, method, cancellationToken).ConfigureAwait(false);
@@ -315,12 +288,13 @@ public class TwoFactorChallengeService : ITwoFactorChallengeService {
         return Result.Success();
     }
 
-    private Task AuditAsync(Omni2FaAuditEventType type, string userId, TwoFactorMethod method, CancellationToken cancellationToken) {
+    private Task AuditAsync(Omni2FaAuditEventType type, string userId, TwoFactorMethod method, CancellationToken cancellationToken, string? detail = null) {
         return _audit.RecordAsync(new Omni2FaAuditEvent {
             Type = type,
             UserId = userId,
             MethodType = method.Type,
             MethodId = method.Id,
+            Detail = detail,
         }, cancellationToken);
     }
 

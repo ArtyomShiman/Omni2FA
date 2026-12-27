@@ -468,18 +468,6 @@ export interface components {
              * @description When `verifiedToken` expires (UTC).
              */
             expiresAt: string;
-            /**
-             * @description Step-up token granted by the login itself, so a user who just proved 2FA is not asked
-             *     again on the first protected action. Present only when the backend set a grace
-             *     window, and never for a recovery-code login. Unrelated to `verifiedToken`: that one
-             *     finalizes the session, this one satisfies the step-up barrier until `stepUpGraceUntil`.
-             */
-            stepUpToken?: string;
-            /**
-             * Format: date-time
-             * @description Until when `stepUpToken` keeps satisfying protected calls (UTC).
-             */
-            stepUpGraceUntil?: string;
         };
         /**
          * @description Returned by `/stepup/verify` on success. Attach `stepUpToken` in the `X-Omni2FA-StepUp` header
@@ -1064,6 +1052,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            429: components["responses"]["TooManyRequests"];
         };
     };
     confirmEmailEnrollment: {

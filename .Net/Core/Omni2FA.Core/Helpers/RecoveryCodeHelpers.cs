@@ -3,16 +3,19 @@ using System.Text;
 
 namespace Omni2FA.Core.Helpers;
 
-/// <summary>Generation, normalization, and hashing of recovery codes. Format: <c>XXXX-XXXX-XX</c>, 40 bits of entropy.</summary>
+/// <summary>Format <c>XXXX-XXXX-XX</c>, 40 bits.</summary>
 public static class RecoveryCodeHelpers {
-    /// <summary>Generate one code as <c>XXXX-XXXX-XX</c> (5 random bytes → 10 hex chars, grouped).</summary>
+    private const string SlowHashPrefix = "v2";
+    private const int SaltBytes = 16;
+    private const int HashBytes = 32;
+    private const int Iterations = 600_000;
+
     public static string GenerateCode() {
         var bytes = RandomNumberGenerator.GetBytes(5);
         var hex = Convert.ToHexString(bytes);
         return $"{hex[..4]}-{hex.Substring(4, 4)}-{hex.Substring(8, 2)}";
     }
 
-    /// <summary>Strip dashes/spaces and upper-case, so user formatting differences don't matter.</summary>
     public static string Normalize(string code) {
         return code
             .Replace("-", string.Empty, StringComparison.Ordinal)
@@ -20,8 +23,39 @@ public static class RecoveryCodeHelpers {
             .ToUpperInvariant();
     }
 
-    /// <summary>SHA-256 hash (lower-case hex) of the normalized code. High entropy → no per-code salt needed.</summary>
-    public static string Hash(string code) {
+    public static string GenerateSalt() {
+        return Convert.ToBase64String(RandomNumberGenerator.GetBytes(SaltBytes));
+    }
+
+    /// <summary>PBKDF2: 40 bits are brute-forceable behind a fast hash.</summary>
+    public static string Hash(string code, string salt) {
+        var hash = Rfc2898DeriveBytes.Pbkdf2(Normalize(code), Convert.FromBase64String(salt), Iterations, HashAlgorithmName.SHA256, HashBytes);
+        return $"{SlowHashPrefix}.{salt}.{Convert.ToBase64String(hash)}";
+    }
+
+    /// <summary>Index of the match or -1. One salt per set = one PBKDF2 per call.</summary>
+    public static int FindMatch(string code, IReadOnlyList<string> storedHashes) {
+        var hashBySalt = new Dictionary<string, string>();
+        for (var i = 0; i < storedHashes.Count; i++) {
+            var salt = ReadSalt(storedHashes[i]);
+            if (!hashBySalt.TryGetValue(salt, out var candidate)) {
+                candidate = salt.Length == 0 ? LegacyHash(code) : Hash(code, salt);
+                hashBySalt[salt] = candidate;
+            }
+            if (CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(candidate), Encoding.UTF8.GetBytes(storedHashes[i]))) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static string ReadSalt(string storedHash) {
+        var parts = storedHash.Split('.');
+        return parts.Length == 3 && parts[0] == SlowHashPrefix ? parts[1] : string.Empty;
+    }
+
+    // Pre-0.11.0 codes.
+    private static string LegacyHash(string code) {
         var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(Normalize(code)));
         return Convert.ToHexString(bytes).ToLowerInvariant();
     }

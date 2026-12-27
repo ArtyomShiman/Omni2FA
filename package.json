@@ -1,6 +1,6 @@
 {
   "name": "omni2fa-monorepo",
-  "version": "0.10.3",
+  "version": "0.11.0",
   "private": true,
   "type": "module",
   "description": "Omni2FA monorepo — multi-method 2FA library for any stack. This root package is not published; see Core/js, React/react, and React/react-mui for the publishable packages.",
@@ -34,7 +34,7 @@
     "clean": "npm run clean --workspaces --if-present"
   },
   "devDependencies": {
-    "@redocly/cli": "^1.34.0",
+    "@redocly/cli": "^2.33.3",
     "@typescript-eslint/eslint-plugin": "^8.18.0",
     "@typescript-eslint/parser": "^8.18.0",
     "eslint": "^9.17.0",

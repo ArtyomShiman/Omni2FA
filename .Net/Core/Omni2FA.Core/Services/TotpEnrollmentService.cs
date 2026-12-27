@@ -16,6 +16,7 @@ public class TotpEnrollmentService : ITotpEnrollmentService {
     private readonly ITotpService _totp;
     private readonly ISecretProtector _protector;
     private readonly IEnrollmentFinalizer _finalizer;
+    private readonly IVerificationGuard _guard;
     private readonly TimeSpan _enrollmentTtl;
 
     public TotpEnrollmentService(
@@ -24,12 +25,14 @@ public class TotpEnrollmentService : ITotpEnrollmentService {
         ITotpService totp,
         ISecretProtector protector,
         IEnrollmentFinalizer finalizer,
+        IVerificationGuard guard,
         IOptions<Omni2FaOptions> options) {
         _methods = methods;
         _challenges = challenges;
         _totp = totp;
         _protector = protector;
         _finalizer = finalizer;
+        _guard = guard;
         _enrollmentTtl = options.Value.AspNetCore.EnrollmentTtl;
     }
 
@@ -68,9 +71,12 @@ public class TotpEnrollmentService : ITotpEnrollmentService {
         }
 
         var secret = _protector.Unprotect(challenge.TotpSecretCandidate);
-        if (!_totp.ValidateCode(secret, request.Code)) {
-            await _challenges.RecordFailedAttemptAsync(challenge, cancellationToken).ConfigureAwait(false);
+        var step = _totp.FindMatchingStep(secret, request.Code);
+        if (step is null) {
             return Result<MethodCreatedResponse>.Failure(Omni2FaErrorCodes.InvalidCode);
+        }
+        if (!await _challenges.TryConsumeAsync(challenge.Id, cancellationToken).ConfigureAwait(false)) {
+            return Result<MethodCreatedResponse>.Failure(Omni2FaErrorCodes.ChallengeNotFound);
         }
 
         var method = new TwoFactorMethod {
@@ -83,8 +89,8 @@ public class TotpEnrollmentService : ITotpEnrollmentService {
             TotpSecret = challenge.TotpSecretCandidate,
         };
         await _methods.AddAsync(method, cancellationToken).ConfigureAwait(false);
-        await _challenges.MarkConsumedAsync(challenge, cancellationToken).ConfigureAwait(false);
         await _methods.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        await _guard.TryUseTotpStepAsync(method, step.Value, cancellationToken).ConfigureAwait(false);
 
         var response = await _finalizer.FinalizeAsync(userId, method, cancellationToken).ConfigureAwait(false);
         return Result<MethodCreatedResponse>.Success(response);

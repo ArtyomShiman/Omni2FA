@@ -153,7 +153,7 @@ internal sealed class PreAuthFilter : IEndpointFilter {
 **Finalize handoff:** `ValidateAndGetUserId` accepts only the *pre-auth* token (`purpose=2fa-pending`), so it proves the password step, not 2FA. To mint the session, the host validates the *verified-handoff* token returned by `challenge/verify` (`VerifySuccessResponse.verifiedToken`, `purpose=2fa-verified`):
 
 ```csharp
-var userId = preAuth.ValidateVerified(verifiedToken);  // null unless 2FA actually passed
+var userId = await verifiedTokens.RedeemAsync(verifiedToken);  // IVerifiedTokenRedeemer; null unless 2FA passed, or if already redeemed
 ```
 
 Both tokens share signing/issuer/audience and differ only by purpose, so neither can stand in for the other. The host needs no audit-event listener or cache to know the ceremony passed — the token is the signal, identical for code, passkey, and recovery-code logins.
@@ -213,7 +213,7 @@ group.MapPost("/enroll/totp/start", async (IEnrollmentService svc, IUserContextA
 - Expected failures (invalid OTP, expired challenge) aren't exceptional — they're outcomes. Using exceptions for control flow inflates stacktraces, breaks profilers, and obscures real errors.
 - The mapping is small and stable; a switch in one file is easier to audit than a chain of `IExceptionHandler`s.
 
-The HTTP-status switch is the single source of truth for status codes. The error-code catalogue ([`Core/protocol/ERROR_CODES.md`](../Core/protocol/ERROR_CODES.md)) lists the same codes; a unit test asserts every code in `Omni2FaErrorCodes` is mapped.
+The HTTP-status switch is the single source of truth for status codes. The error-code catalogue ([`Core/protocol/ERROR_CODES.md`](../Core/protocol/ERROR_CODES.md)) lists the same codes.
 
 > `STEP_UP_REQUIRED` (403) is the one exception — it's emitted directly by the step-up filters (§6), not through `ToHttpResult`, because it's a gate decision rather than a service `Result`.
 
@@ -237,17 +237,15 @@ Both call `StepUpGate.EvaluateAsync`, which resolves the current user (`IUserCon
 
 **Step-up endpoints.** `/stepup/start|resend|verify` are session-authenticated (`RequireAuthorization()`) mirrors of `/challenge/*` — the user comes from `IUserContextAccessor`, not a pre-auth token. `verify` calls `ITwoFactorChallengeService.VerifyStepUpAsync`, which reuses the login verification core but mints a step-up token (`purpose=2fa-stepup`) instead of the login handoff token.
 
-**Single-use transport.** The token is a stateless JWT, but single use needs a little server state: `IStepUpNonceStore` records spent token ids until they expire — without it a token would be replayable until its TTL elapsed. The default `InMemoryStepUpNonceStore` (`IMemoryCache`) is single-instance; register a shared store for multi-node. The evaluator consumes the id only after confirming the token's subject matches the caller, so a foreign token is never burned on someone else's behalf.
+**Single-use transport.** The token is a stateless JWT, but single use needs a little server state: `IStepUpNonceStore` records spent token ids until they expire — without it a token would be replayable until its TTL elapsed. The default `ChallengeNonceStore` keeps them in the challenge table, shared by all instances. The evaluator consumes the id only after confirming the token's subject matches the caller, so a foreign token is never burned on someone else's behalf.
 
-**Grace windows (v0.10.1, opt-in).** Single-use per action is the right default and the wrong ergonomics twice over: a settings page costs three prompts in a row, and signing in with 2FA and then opening a protected page costs two prompts within seconds. One option answers both: `StepUp.GraceWindow` — how long a *passed 2FA challenge* keeps satisfying protected calls. `TimeSpan.Zero` by default, validated at startup to be ≤ `Ttl`. A step-up confirmation and a 2FA login prove the same thing, so they are timed the same rather than split across two settings. The evaluator returns `Satisfied` without spending the nonce, so once the window closes the token still has its single use left and then it's done; `/challenge/verify` mints a step-up token beside the handoff token, and the client caches it exactly like a step-up one.
-
-**A recovery-code login never gets one.** `/challenge/recovery-code` returns no step-up token whatever `GraceWindow` says: that is the flow of someone who lost their factors, which is also the flow of someone who took the account over, and the first thing they would reach for is removing the owner's methods.
+**Grace window (v0.10.1, opt-in).** `StepUp.GraceWindow` is how long a step-up confirmation keeps satisfying protected calls. `TimeSpan.Zero` by default, validated at startup to be ≤ `Ttl`. The evaluator returns `Satisfied` without spending the nonce, so after the window the token still has its single use left. Since v0.11.0 a 2FA login does not open the window: `/challenge/verify` and `/challenge/recovery-code` return no step-up token.
 
 The window travels **inside the token** (an `omni2fa_grace_until` NumericDate claim) rather than in a server-side "this user confirmed recently" record, and that choice is the security argument: a per-user record would hand the free pass to *every* session of that user, including a stolen one — which is the exact attack step-up exists to stop. In the token it can only be reused by the browser that did the confirming, and the subject check still rejects it for anyone else. What the window does cost: an attacker with script execution in that page has a reusable confirmation for the duration instead of a single-use one (they could already drive the action in the live page, so the delta is small). Keep it in minutes — `Ttl` itself is uncapped, so setting both to hours quietly turns the barrier into a formality. It is not a "remember this browser" feature; that is roadmap v1.3.
 
-Frontends need no matching setting: the server returns the window with each confirmation (`graceUntil` / `stepUpGraceUntil`) and the client honours exactly that. It caches in memory only, so the confirmation dies with the tab — a host that hard-reloads after login loses the login-granted one and prompts as before.
+Frontends need no matching setting: the server returns the window with each confirmation (`graceUntil`) and the client honours exactly that. It caches in memory only, so the confirmation dies with the tab.
 
-**Protecting Omni2FA's own endpoints (v0.8.0).** Hosts decorate their own endpoints, but the destructive endpoints `MapOmni2Fa` mounts can't be reached with an attribute, so they're gated by opt-in flags: `StepUp.RequireTwoFactorToEnroll` → `/enroll/*/start`, `RequireTwoFactorToRemoveMethod` → `DELETE /methods/{id}`, `RequireTwoFactorToRegenerateRecoveryCodes` → `/recovery-codes/regenerate` (all default `false`). `MapOmni2Fa` reads the flags and conditionally chains `.RequireStepUp()`. Enroll is gated at `start` (the entry point), so the 403 lands before an email is sent or WebAuthn options are issued. Because these are the library's own calls, the frontend retry lives in the client (`setStepUpHandler`), not in each hook.
+**Protecting Omni2FA's own endpoints (v0.8.0).** Hosts decorate their own endpoints, but the destructive endpoints `MapOmni2Fa` mounts can't be reached with an attribute, so they're gated by flags: `StepUp.RequireTwoFactorToEnroll` → `/enroll/*/start`, `RequireTwoFactorToRemoveMethod` → `DELETE /methods/{id}`, `RequireTwoFactorToRegenerateRecoveryCodes` → `/recovery-codes/regenerate` (all default `true` since v0.11.0). `MapOmni2Fa` reads the flags and conditionally chains `.RequireStepUp()`. Enroll is gated at `start` (the entry point), so the 403 lands before an email is sent or WebAuthn options are issued. Because these are the library's own calls, the frontend retry lives in the client (`setStepUpHandler`), not in each hook.
 
 ---
 

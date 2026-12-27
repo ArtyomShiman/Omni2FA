@@ -14,6 +14,7 @@ public class AuthService : IAuthService {
     private readonly IPasswordHasher _passwords;
     private readonly IHostSessionIssuer _sessionIssuer;
     private readonly IPreAuthTokenIssuer _preAuthIssuer;
+    private readonly IVerifiedTokenRedeemer _verifiedTokens;
     private readonly ITwoFactorMethodStore _methods;
 
     public AuthService(
@@ -21,11 +22,13 @@ public class AuthService : IAuthService {
         IPasswordHasher passwords,
         IHostSessionIssuer sessionIssuer,
         IPreAuthTokenIssuer preAuthIssuer,
+        IVerifiedTokenRedeemer verifiedTokens,
         ITwoFactorMethodStore methods) {
         _db = db;
         _passwords = passwords;
         _sessionIssuer = sessionIssuer;
         _preAuthIssuer = preAuthIssuer;
+        _verifiedTokens = verifiedTokens;
         _methods = methods;
     }
 
@@ -93,7 +96,7 @@ public class AuthService : IAuthService {
         if (string.IsNullOrWhiteSpace(verifiedToken)) {
             return Result<LoginResponse>.Failure("INVALID_PREAUTH", "Missing verified token.");
         }
-        var userIdString = _preAuthIssuer.ValidateVerified(verifiedToken);
+        var userIdString = await _verifiedTokens.RedeemAsync(verifiedToken, cancellationToken).ConfigureAwait(false);
         if (userIdString is null || !Guid.TryParse(userIdString, out var userId)) {
             return Result<LoginResponse>.Failure("INVALID_PREAUTH", "Verified token is invalid or expired.");
         }

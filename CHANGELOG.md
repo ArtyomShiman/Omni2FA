@@ -2,6 +2,47 @@
 
 All notable changes to Omni2FA will be documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [SemVer](https://semver.org/).
 
+## [0.11.0] — Unreleased
+
+Security release: closes ways to bypass or brute-force 2FA. No schema change. The OpenAPI contract is `0.9.0`:
+login no longer returns a step-up token, and `429` on `/enroll/email/start` is documented.
+
+### Security
+- **A TOTP code works once** (RFC 6238 §5.2) across login, step-up and enrollment.
+- **Attempt limits hold under parallel requests.** An attempt is counted atomically before the code is checked.
+- **New per-method daily limit**, `RateLimit.MaxWrongCodesPerDay` (default 100), independent of the client address.
+- **Emailed codes, recovery codes and WebAuthn challenges are consumed atomically.** Concurrent requests could reuse one.
+- **The verified-handoff token works once.**
+- **Spent token ids are stored in the challenge table** instead of process memory, so single use holds across instances.
+- **Recovery codes are hashed with PBKDF2** (600k iterations) instead of SHA-256; emailed code hashes are encrypted.
+- **`StepUp.RequireTwoFactorTo*` default to `true`.**
+- **A 2FA login no longer opens the step-up grace window.** `/challenge/verify` no longer returns
+  `stepUpToken` and `stepUpGraceUntil`; only a step-up confirmation opens the window.
+- **A non-default audience without `SubjectPrefix`, or with overlapping prefixes, fails at startup.**
+- **Malformed WebAuthn input returns `WEBAUTHN_VERIFICATION_FAILED`** instead of a 500.
+- **The per-IP limit keys IPv6 by /64.**
+- **`/enroll/email/start` obeys the resend cooldown.**
+- Dependencies: Fido2 4.3.3, MailKit 4.18.2, IdentityModel 8.25.0, Otp.NET 1.4.1, EF Core 8.0.34 / 10.0.16; transitive
+  `System.Formats.Cbor`, `System.Security.Cryptography.Pkcs` and `Microsoft.Bcl.Cryptography` pinned to patched versions.
+
+### Changed
+- All .NET packages target `net8.0` and `net10.0`.
+- `UserContextAccessor.GetRawUserId` is `virtual`, as documented.
+- A code refused by a limit is audited with `Detail = "attempt-limit"`.
+
+### Migration
+- Finalize: replace `IPreAuthTokenIssuer.ValidateVerified(token)` with `await IVerifiedTokenRedeemer.RedeemAsync(token)`. Call it once per login; guard a
+  finalize in `useEffect` with a ref, since effects may run twice.
+- Render the step-up prompt (`useStepUp()`) on 2FA settings pages, or set the `RequireTwoFactorTo*` flags to `false`.
+- Custom stores: implement `TryConsumeAsync`, `TryReserveAttemptAsync`, `ResetAttemptsAsync`, `TryAddAsync`, `GetLatestActiveAsync`
+  and `TryMarkUsedAsync` as single conditional writes. `MarkConsumedAsync`, `IncrementFailedAttemptsAsync` and `MarkUsedAsync` are gone.
+- Custom `IFido2`: `Fido2Configuration.ServerDomain`/`ServerName` are now `RPID`/`RPName`.
+- Existing recovery codes stay valid with their old hash until regenerated. Emailed codes in flight during the upgrade must be resent.
+- Update all instances together: old ones do not see the new counters and spent codes.
+
+### Added
+- `.Net/tests/Omni2FA.Tests`: attack tests over real SQLite and HTTP, on net8 and net10.
+
 ## [0.10.4] — 2026-11-18 (.NET packages only)
 
 Codes can no longer be guessed without limit. The only brake on wrong codes was the per-IP rate limit:

@@ -61,7 +61,7 @@ This is a **living document**. Whenever a new rule is agreed upon during a sessi
 
 ## 5. C# / .NET
 
-- Target framework: **net8.0** (current LTS, supported through Nov 2026). Migrate to net10.0 as soon as it ships (LTS, Nov 2026).
+- Target frameworks: **net8.0** and **net10.0**.
 - `Nullable enable` globally. `ImplicitUsings enable`.
 - DI through constructor injection. No service locators.
 - No MediatR / CQRS — plain services with interfaces.

@@ -10,15 +10,7 @@ using Omni2FA.Core.Services.Interfaces;
 
 namespace Omni2FA.AspNetCore.Filters;
 
-/// <summary>
-/// IP-partitioned rate limit for sensitive endpoints. Self-contained (no host <c>UseRateLimiter</c>);
-/// on rejection emits the standard <c>ErrorResponse</c> with <c>TOO_MANY_ATTEMPTS</c> + a <c>Retry-After</c>
-/// header and raises a <c>RateLimitExceeded</c> audit event. The shared window lives in the singleton
-/// <see cref="Omni2FaRateLimiter"/>, resolved per request — so this filter is instantiation-agnostic.
-///
-/// Behind a reverse proxy / load balancer, configure ASP.NET forwarded-headers so
-/// <c>RemoteIpAddress</c> reflects the real client; otherwise all clients share one partition.
-/// </summary>
+/// <summary>Per-IP limit. Behind a proxy the host must configure forwarded headers.</summary>
 internal sealed class RateLimitFilter : IEndpointFilter {
     public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next) {
         var http = context.HttpContext;
@@ -27,7 +19,7 @@ internal sealed class RateLimitFilter : IEndpointFilter {
             return await next(context).ConfigureAwait(false);
         }
 
-        var partitionKey = http.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        var partitionKey = ClientAddressKey.For(http.Connection.RemoteIpAddress);
         using var lease = limiter.Acquire(partitionKey);
         if (lease.IsAcquired) {
             return await next(context).ConfigureAwait(false);

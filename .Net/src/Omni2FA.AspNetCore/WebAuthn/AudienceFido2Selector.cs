@@ -26,8 +26,8 @@ internal sealed class AudienceFido2Selector : IFido2Selector {
             .ToDictionary(
                 audience => audience.Name,
                 audience => (IFido2)new Fido2(new Fido2Configuration {
-                    ServerDomain = audience.WebAuthnRelyingPartyId!,
-                    ServerName = relyingPartyName,
+                    RPID = audience.WebAuthnRelyingPartyId!,
+                    RPName = relyingPartyName,
                     Origins = audience.WebAuthnOrigins!.ToHashSet(StringComparer.Ordinal),
                 }),
                 StringComparer.OrdinalIgnoreCase);

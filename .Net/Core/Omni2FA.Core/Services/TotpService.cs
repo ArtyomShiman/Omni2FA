@@ -6,7 +6,6 @@ using OtpNet;
 
 namespace Omni2FA.Core.Services;
 
-/// <summary>Default TOTP service implementation built on <c>OtpNet</c>.</summary>
 public class TotpService : ITotpService {
     private readonly TotpOptions _options;
 
@@ -25,16 +24,16 @@ public class TotpService : ITotpService {
         return $"otpauth://totp/{label}?secret={base32Secret}&issuer={issuer}&algorithm=SHA1&digits={_options.Digits}&period={_options.PeriodSeconds}";
     }
 
-    public bool ValidateCode(string base32Secret, string code) {
+    public long? FindMatchingStep(string base32Secret, string code) {
         if (string.IsNullOrWhiteSpace(code)) {
-            return false;
+            return null;
         }
         var normalized = code.Trim().Replace(" ", "", StringComparison.Ordinal);
-        if (normalized.Length != _options.Digits || !normalized.All(char.IsDigit)) {
-            return false;
+        if (normalized.Length != _options.Digits || !normalized.All(char.IsAsciiDigit)) {
+            return null;
         }
         var totp = new Totp(Base32Encoding.ToBytes(base32Secret), step: _options.PeriodSeconds, totpSize: _options.Digits);
         var window = new VerificationWindow(_options.ToleranceSteps, _options.ToleranceSteps);
-        return totp.VerifyTotp(normalized, out _, window);
+        return totp.VerifyTotp(normalized, out var step, window) ? step : null;
     }
 }

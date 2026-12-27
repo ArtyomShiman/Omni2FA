@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Alert, Box, Button, Container, MenuItem, Paper, Stack, TextField, Typography } from '@mui/material';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useChallenge } from '@omni2fa/react';
@@ -20,28 +20,25 @@ export function TwoFactorChallengePage() {
     const [code, setCode] = useState('');
     const [recoveryMode, setRecoveryMode] = useState(false);
     const [recoveryCode, setRecoveryCode] = useState('');
+    const redeemedToken = useRef<string | null>(null);
     const [finalizingError, setFinalizingError] = useState<string | null>(null);
 
-    // Once verify succeeds — call host's finalize to get the session JWT.
     useEffect(() => {
-        if (status !== 'verified' || !context.verifiedToken) return;
-        let cancelled = false;
-        (async () => {
+        const verifiedToken = context.verifiedToken;
+        // The token is single-use; effects may run twice.
+        if (status !== 'verified' || !verifiedToken || redeemedToken.current === verifiedToken) return;
+        redeemedToken.current = verifiedToken;
+        void (async () => {
             try {
-                // The verified-handoff token is the proof the server re-validates.
-                const session = await authClient.finalize(context.verifiedToken);
-                if (cancelled) return;
+                const session = await authClient.finalize(verifiedToken);
                 setSession(session);
                 omni.client.setPreAuthToken(null);
                 reset();
                 navigate('/profile');
             } catch (err) {
-                if (!cancelled) setFinalizingError(err instanceof Error ? err.message : 'Failed to finalize session');
+                setFinalizingError(err instanceof Error ? err.message : 'Failed to finalize session');
             }
         })();
-        return () => {
-            cancelled = true;
-        };
     }, [status, context.verifiedToken, navigate, reset, setSession]);
 
     // A restored tab has no navigation state, but the core put the challenge back — the picker is moot.

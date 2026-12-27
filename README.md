@@ -53,7 +53,7 @@ protected override void OnModelCreating(ModelBuilder modelBuilder) {
 Hook the **pre-auth token** into your existing login — the seam between your password check and the 2FA step:
 
 ```csharp
-public class AuthService(IPreAuthTokenIssuer preAuth, ITwoFactorMethodStore methods) {
+public class AuthService(IPreAuthTokenIssuer preAuth, IVerifiedTokenRedeemer verifiedTokens, ITwoFactorMethodStore methods) {
     // after you verify the password:
     if (await methods.HasActiveMethodsAsync(userId)) {
         var ticket = preAuth.Issue(userId);                        // short-lived JWT
@@ -63,7 +63,7 @@ public class AuthService(IPreAuthTokenIssuer preAuth, ITwoFactorMethodStore meth
     // else: mint your session as usual
 
     // when the frontend finishes 2FA, it calls your "finalize" with the verifiedToken from the verify response:
-    var verifiedUserId = preAuth.ValidateVerified(verifiedToken);  // null if not actually verified → reject
+    var verifiedUserId = await verifiedTokens.RedeemAsync(verifiedToken);  // null if not verified or already redeemed → reject
 }
 ```
 
@@ -85,7 +85,7 @@ public class AuthService(IPreAuthTokenIssuer preAuth, ITwoFactorMethodStore meth
   "Email":    { "FromAddress": "no-reply@myapp.com",
                 "Smtp": { "Host": "smtp.example.com", "Port": 587, "Username": "...", "Password": "...", "UseStartTls": true } },
   "WebAuthn": { "RelyingPartyId": "myapp.com", "Origins": [ "https://myapp.com" ] },
-  "StepUp":   { "RequireTwoFactorToEnroll": true, "RequireTwoFactorToRemoveMethod": true, "RequireTwoFactorToRegenerateRecoveryCodes": true }  // opt-in (default false): step-up on Omni2FA's own destructive endpoints
+  "StepUp":   { "RequireTwoFactorToEnroll": true, "RequireTwoFactorToRemoveMethod": true, "RequireTwoFactorToRegenerateRecoveryCodes": true }  // default true: step-up on Omni2FA's own destructive endpoints
 }
 ```
 
@@ -202,7 +202,7 @@ async function changePassword() {
 
 While a prompt is `active`, render the 2FA UI (reuse your challenge UI): `methods` → `pick(id)` → `submit(code)`.
 
-**Protecting the library's own endpoints** — remove method, regenerate recovery codes, and enroll a new factor are mounted by `MapOmni2Fa`, so you can't decorate them. Turn them on with the per-action `StepUp.RequireTwoFactorTo*` flags (in `appsettings.json` above; all off by default — and recovery codes can't be *viewed*, only regenerated, so that's the gated action). The frontend needs no wiring: mounting `useStepUp()` anywhere in the tree registers its prompt on the client for you.
+**Protecting the library's own endpoints** — remove method, regenerate recovery codes, and enroll a new factor are mounted by `MapOmni2Fa`, so you can't decorate them. They require step-up by default; the per-action `StepUp.RequireTwoFactorTo*` flags turn that off (and recovery codes can't be *viewed*, only regenerated, so that's the gated action). The frontend needs no wiring: mounting `useStepUp()` anywhere in the tree registers its prompt on the client for you.
 ```tsx
 const { confirmTwoFactor /* + prompt state to render */ } = useStepUp();
 // registered automatically while mounted; opt out with useStepUp({ handleClientStepUp: false })
@@ -210,19 +210,17 @@ const { confirmTwoFactor /* + prompt state to render */ } = useStepUp();
 ```
 Now `omni.client.removeMethod(...)` / `regenerateRecoveryCodes()` / enrollment prompt for 2FA and retry automatically. A user with no method enrolled is never blocked.
 
-The step-up token is **single-use** — one confirmed 2FA per protected action. Consumed token ids are kept **in memory by default**, so on a multi-instance deployment a token spent on one node isn't known to the others — a brief replay window within the token TTL. Register a shared `IStepUpNonceStore` (e.g. Redis) to close it. Details in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+The step-up token is **single-use** — one confirmed 2FA per protected action. Consumed token ids are stored in the challenge table, so this holds across instances. Details in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
-**Asked too often?** A user managing their 2FA hits three prompts in a row, and someone who just signed in with 2FA gets asked again the moment they open a protected page. One **grace window** fixes both, off by default:
+**Asked too often?** A user managing their 2FA hits three prompts in a row. A **grace window** (off by default) lets one step-up confirmation cover the next actions. A 2FA login does not open it:
 
 ```jsonc
 "StepUp": { "GraceWindow": "00:01:00" }
 ```
 
-A passed 2FA challenge counts for that long, whether it was a step-up confirmation or the login itself — both prove the same thing, so there is one setting, not two.
-
 Nothing to configure on the frontend — the server returns the window with each confirmation and the client honours it.
 
-A **recovery-code login never** gets a window: that is the flow of someone who lost their factors, and equally of someone who took the account over. The window rides inside the token, so only the browser that confirmed skips the prompt — another session of the same user still confirms, which is the point: a per-user "confirmed recently" flag would hand the free pass to a stolen session too. Keep the window in minutes; `StepUp.Ttl` is uncapped, so setting everything to hours turns the barrier into a formality. This is **not** "remember this browser" — that's roadmap v1.3.
+The window rides inside the token, so only the browser that confirmed skips the prompt — another session of the same user still confirms, which is the point: a per-user "confirmed recently" flag would hand the free pass to a stolen session too. Keep the window in minutes; `StepUp.Ttl` is uncapped, so setting everything to hours turns the barrier into a formality. This is **not** "remember this browser" — that's roadmap v1.3.
 
 ---
 
@@ -274,14 +272,17 @@ Single-login apps ignore all of this: the default audience is implicit and nothi
 | `PreAuth.Ttl` | 5 min | Pre-auth ticket lifetime |
 | `PreAuth.VerifiedTtl` | 2 min | Verified-handoff token lifetime (the finalize proof) |
 | `StepUp.Ttl` | 5 min | Step-up token lifetime — gap allowed between confirming 2FA and the action |
-| `StepUp.GraceWindow` | `0` (off) | How long a passed 2FA challenge (step-up **or** login) covers further protected actions; must be ≤ `StepUp.Ttl`. Never granted for a recovery-code login |
-| `StepUp.RequireTwoFactorTo{Enroll,RemoveMethod,RegenerateRecoveryCodes}` | `false` | Gate the library's own destructive endpoints with step-up (opt-in, per action) |
+| `StepUp.GraceWindow` | `0` (off) | How long a step-up confirmation covers further protected actions; must be ≤ `StepUp.Ttl` |
+| `StepUp.RequireTwoFactorTo{Enroll,RemoveMethod,RegenerateRecoveryCodes}` | `true` | Gate the library's own destructive endpoints with step-up, per action |
 | `Totp.Issuer` | `Omni2FA` | Name shown in authenticator apps |
+| `Totp.MaxVerifyAttempts` / `AttemptWindow` | 5 / 5 min | Wrong codes per TOTP method per fixed window |
+| `Email.MaxVerifyAttempts` | 5 | Wrong tries per emailed code |
 | `Email.Smtp.*` / `Email.BackgroundDelivery` | — / `true` | SMTP transport; codes sent on a background worker by default |
 | `WebAuthn.RelyingPartyId` / `Origins` | `localhost` / `http://localhost:5173` | Must match your real hostname (HTTPS off-localhost) |
 | `AspNetCore.Audiences[].WebAuthnRelyingPartyId` / `WebAuthnOrigins` | unset (shares `WebAuthn`) | Set both when an audience lives on its own host |
 | `WebAuthn.MaxCredentialsPerUser` | 3 | Passkey cap per user |
-| `RateLimit.{PermitLimit,Window}` | 20 / 1 min | Per-IP limit on verify/enroll endpoints |
+| `RateLimit.{PermitLimit,Window}` | 20 / 1 min | Per-IP limit on verify/enroll endpoints (IPv6 per /64) |
+| `RateLimit.MaxWrongCodesPerDay` | 100 | Wrong codes per method per UTC day, from any address; a correct code resets it |
 | `AspNetCore.AllowDisablingLastMethod` | `true` | Set `false` to forbid removing the last method |
 | `AspNetCore.Audiences` | empty | Separately authenticating populations (staff + customers): mount, subject namespace and auth scheme per audience |
 | EF table/column names | `Omni2Fa*` | Override via `ApplyOmni2FaConfiguration(o => …)` for migrations |
@@ -297,7 +298,7 @@ Single-login apps ignore all of this: the default audience is implicit and nothi
 | `IOmni2FaAuditSink` | forward audit events to your log/SIEM (default → `ILogger`) |
 | `ITwoFactorMethodStore` / `ITwoFactorChallengeStore` / `IRecoveryCodeStore` | use Mongo/Dapper/raw ADO instead of EF Core |
 | `IUserContextAccessor` | derive the current user id from a custom claim/header |
-| `IStepUpNonceStore` | share single-use step-up token ids across instances (Redis/DB) — default is in-memory |
+| `IStepUpNonceStore` | keep spent token ids elsewhere, e.g. Redis — default is the challenge table, shared by all instances |
 | `IPreAuthTokenIssuer` | change how the pre-auth ticket is minted/validated |
 | `IWebAuthnCeremonyService` | swap the FIDO2 implementation |
 
@@ -313,7 +314,7 @@ Single-login apps ignore all of this: the default audience is implicit and nothi
 | Recovery codes (one-time, hashed) | ✅ |
 | Rate limiting · audit sink | ✅ |
 
-🚧 **Status — pre-1.0 (0.6.x).** Functionally complete for .NET + React, verified by a live end-to-end run, but young: no automated test suite yet (planned for v1.0), and WebAuthn/email not yet battle-tested across many environments. Suitable for your own apps; harden before betting a production product on it.
+🚧 **Status — pre-1.0.** Functionally complete for .NET + React. The .NET side has a test suite covering 2FA bypass attempts (`dotnet test .Net/Omni2FA.slnx`); the JS packages have none yet, and WebAuthn/email are not battle-tested across many environments.
 
 ---
 

@@ -5,11 +5,6 @@ using Omni2FA.Core.Stores;
 
 namespace Omni2FA.AspNetCore.EntityFrameworkCore.Stores;
 
-/// <summary>
-/// EF Core implementation of <see cref="ITwoFactorChallengeStore"/>. Works against any
-/// <see cref="DbContext"/> that has called <c>modelBuilder.ApplyOmni2FaConfiguration()</c>
-/// during <c>OnModelCreating</c>.
-/// </summary>
 public class TwoFactorChallengeStore : ITwoFactorChallengeStore {
     private readonly DbContext _context;
 
@@ -44,14 +39,54 @@ public class TwoFactorChallengeStore : ITwoFactorChallengeStore {
             .FirstOrDefaultAsync(cancellationToken);
     }
 
-    public Task MarkConsumedAsync(TwoFactorChallenge challenge, CancellationToken cancellationToken = default) {
-        challenge.ConsumedAt = DateTime.UtcNow;
-        return Task.CompletedTask;
+    public Task<TwoFactorChallenge?> GetLatestActiveAsync(string userId, TwoFactorChallengeKind kind, CancellationToken cancellationToken = default) {
+        var now = DateTime.UtcNow;
+        return Set
+            .Where(c => c.UserId == userId && c.Kind == kind && c.ConsumedAt == null && c.ExpiresAt > now)
+            .OrderByDescending(c => c.CreatedAt)
+            .FirstOrDefaultAsync(cancellationToken);
     }
 
-    public Task IncrementFailedAttemptsAsync(TwoFactorChallenge challenge, CancellationToken cancellationToken = default) {
-        challenge.FailedAttempts += 1;
-        return Task.CompletedTask;
+    public async Task<bool> TryAddAsync(TwoFactorChallenge challenge, CancellationToken cancellationToken = default) {
+        // A failed INSERT aborts an open PostgreSQL transaction.
+        if (await ExistsAsync(challenge.Id, cancellationToken).ConfigureAwait(false)) {
+            return false;
+        }
+        var entry = Set.Add(challenge);
+        try {
+            await _context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            return true;
+        } catch (DbUpdateException) {
+            entry.State = EntityState.Detached;
+            if (await ExistsAsync(challenge.Id, cancellationToken).ConfigureAwait(false)) {
+                return false;
+            }
+            throw;
+        }
+    }
+
+    public async Task<bool> TryConsumeAsync(Guid challengeId, CancellationToken cancellationToken = default) {
+        var now = DateTime.UtcNow;
+        var updated = await Set
+            .Where(c => c.Id == challengeId && c.ConsumedAt == null && c.ExpiresAt > now)
+            .ExecuteUpdateAsync(s => s.SetProperty(c => c.ConsumedAt, now), cancellationToken)
+            .ConfigureAwait(false);
+        return updated == 1;
+    }
+
+    public async Task<bool> TryReserveAttemptAsync(Guid challengeId, int limit, CancellationToken cancellationToken = default) {
+        var now = DateTime.UtcNow;
+        var updated = await Set
+            .Where(c => c.Id == challengeId && c.ConsumedAt == null && c.ExpiresAt > now && c.FailedAttempts < limit)
+            .ExecuteUpdateAsync(s => s.SetProperty(c => c.FailedAttempts, c => c.FailedAttempts + 1), cancellationToken)
+            .ConfigureAwait(false);
+        return updated == 1;
+    }
+
+    public Task ResetAttemptsAsync(Guid challengeId, CancellationToken cancellationToken = default) {
+        return Set
+            .Where(c => c.Id == challengeId)
+            .ExecuteUpdateAsync(s => s.SetProperty(c => c.FailedAttempts, 0), cancellationToken);
     }
 
     public Task<int> PurgeExpiredAsync(DateTime cutoffUtc, CancellationToken cancellationToken = default) {
@@ -62,5 +97,9 @@ public class TwoFactorChallengeStore : ITwoFactorChallengeStore {
 
     public Task SaveChangesAsync(CancellationToken cancellationToken = default) {
         return _context.SaveChangesAsync(cancellationToken);
+    }
+
+    private Task<bool> ExistsAsync(Guid challengeId, CancellationToken cancellationToken) {
+        return Set.AsNoTracking().AnyAsync(c => c.Id == challengeId, cancellationToken);
     }
 }

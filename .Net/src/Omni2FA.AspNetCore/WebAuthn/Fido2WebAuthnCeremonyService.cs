@@ -1,3 +1,5 @@
+using System.Formats.Cbor;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Fido2NetLib;
@@ -7,7 +9,6 @@ using Omni2FA.Core.Services.WebAuthn;
 
 namespace Omni2FA.AspNetCore.WebAuthn;
 
-/// <summary>Fido2NetLib-backed implementation of <see cref="IWebAuthnCeremonyService"/>. Holds no state — the <see cref="IFido2"/> picked for the request's audience carries relying-party settings.</summary>
 public class Fido2WebAuthnCeremonyService : IWebAuthnCeremonyService {
     private readonly IFido2Selector _fido2;
 
@@ -38,8 +39,8 @@ public class Fido2WebAuthnCeremonyService : IWebAuthnCeremonyService {
     public async Task<WebAuthnRegisteredCredential?> VerifyAttestationAsync(string optionsJson, string attestationResponseJson, Func<byte[], CancellationToken, Task<bool>> isCredentialIdUnique, CancellationToken cancellationToken = default) {
         try {
             var options = CredentialCreateOptions.FromJson(optionsJson);
-            var response = JsonSerializer.Deserialize<AuthenticatorAttestationRawResponse>(attestationResponseJson);
-            if (response is null) {
+            var response = TryParse<AuthenticatorAttestationRawResponse>(attestationResponseJson);
+            if (response?.Id is null || response.RawId is null || response.Response?.AttestationObject is null || response.Response.ClientDataJson is null) {
                 return null;
             }
 
@@ -55,7 +56,7 @@ public class Fido2WebAuthnCeremonyService : IWebAuthnCeremonyService {
                 SignCount = made.SignCount,
                 Aaguid = made.AaGuid == Guid.Empty ? null : made.AaGuid,
             };
-        } catch (Fido2VerificationException) {
+        } catch (Exception ex) when (IsMalformedInput(ex)) {
             return null;
         }
     }
@@ -72,8 +73,9 @@ public class Fido2WebAuthnCeremonyService : IWebAuthnCeremonyService {
     public async Task<WebAuthnAssertionVerification?> VerifyAssertionAsync(string optionsJson, string assertionResponseJson, WebAuthnStoredCredential storedCredential, CancellationToken cancellationToken = default) {
         try {
             var options = AssertionOptions.FromJson(optionsJson);
-            var response = JsonSerializer.Deserialize<AuthenticatorAssertionRawResponse>(assertionResponseJson);
-            if (response is null) {
+            var response = TryParse<AuthenticatorAssertionRawResponse>(assertionResponseJson);
+            if (response?.Id is null || response.RawId is null || response.Response?.AuthenticatorData is null
+                || response.Response.Signature is null || response.Response.ClientDataJson is null) {
                 return null;
             }
 
@@ -86,8 +88,22 @@ public class Fido2WebAuthnCeremonyService : IWebAuthnCeremonyService {
             }, cancellationToken).ConfigureAwait(false);
 
             return new WebAuthnAssertionVerification { SignCount = result.SignCount };
-        } catch (Fido2VerificationException) {
+        } catch (Exception ex) when (IsMalformedInput(ex)) {
             return null;
         }
+    }
+
+    private static T? TryParse<T>(string json) where T : class {
+        try {
+            return JsonSerializer.Deserialize<T>(json);
+        } catch (JsonException) {
+            return null;
+        }
+    }
+
+    // Parser exceptions on untrusted client input.
+    private static bool IsMalformedInput(Exception exception) {
+        return exception is Fido2VerificationException or JsonException or CborContentException or FormatException
+            or ArgumentException or InvalidOperationException or CryptographicException;
     }
 }

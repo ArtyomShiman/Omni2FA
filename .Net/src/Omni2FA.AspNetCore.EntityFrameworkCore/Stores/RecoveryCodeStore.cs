@@ -4,10 +4,6 @@ using Omni2FA.Core.Stores;
 
 namespace Omni2FA.AspNetCore.EntityFrameworkCore.Stores;
 
-/// <summary>
-/// EF Core implementation of <see cref="IRecoveryCodeStore"/>. Works against any <see cref="DbContext"/>
-/// that has called <c>modelBuilder.ApplyOmni2FaConfiguration()</c> during <c>OnModelCreating</c>.
-/// </summary>
 public class RecoveryCodeStore : IRecoveryCodeStore {
     private readonly DbContext _context;
 
@@ -30,9 +26,13 @@ public class RecoveryCodeStore : IRecoveryCodeStore {
         return Task.CompletedTask;
     }
 
-    public Task MarkUsedAsync(RecoveryCode code, CancellationToken cancellationToken = default) {
-        code.UsedAt = DateTime.UtcNow;
-        return Task.CompletedTask;
+    public async Task<bool> TryMarkUsedAsync(Guid codeId, CancellationToken cancellationToken = default) {
+        var now = DateTime.UtcNow;
+        var updated = await Set
+            .Where(c => c.Id == codeId && c.UsedAt == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(c => c.UsedAt, now), cancellationToken)
+            .ConfigureAwait(false);
+        return updated == 1;
     }
 
     public Task<int> DeleteByUserAsync(string userId, CancellationToken cancellationToken = default) {
