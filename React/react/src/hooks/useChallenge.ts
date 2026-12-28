@@ -16,6 +16,7 @@ export function useChallenge(): IUseChallengeResult {
         context,
         pick: (methodId) => actor.send({ type: 'pick', methodId }),
         submit: (code) => actor.send({ type: 'submit', code }),
+        setRememberBrowser: (value) => actor.send({ type: 'setRememberBrowser', value }),
         resend: () => actor.send({ type: 'resend' }),
         useRecoveryCode: (code) => actor.send({ type: 'useRecoveryCode', code }),
         resume: (state) => actor.send({ type: 'resume', state }),

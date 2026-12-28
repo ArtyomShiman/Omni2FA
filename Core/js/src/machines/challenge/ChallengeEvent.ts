@@ -4,6 +4,7 @@ import type { ChallengeResumeState } from './ChallengeResumeState';
 export type ChallengeEvent =
     | { type: 'pick'; methodId: string }
     | { type: 'submit'; code: string }
+    | { type: 'setRememberBrowser'; value: boolean }
     | { type: 'resend' }
     | { type: 'useRecoveryCode'; code: string }
     | { type: 'resume'; state: ChallengeResumeState }

@@ -28,6 +28,9 @@ public interface ITwoFactorChallengeStore {
 
     Task ResetAttemptsAsync(Guid challengeId, CancellationToken cancellationToken = default);
 
+    /// <summary>Deletes the user's rows of one kind immediately.</summary>
+    Task RemoveAllAsync(string userId, TwoFactorChallengeKind kind, CancellationToken cancellationToken = default);
+
     /// <summary>Returns the number of deleted rows.</summary>
     Task<int> PurgeExpiredAsync(DateTime cutoffUtc, CancellationToken cancellationToken = default);
 

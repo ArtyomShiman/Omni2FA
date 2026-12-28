@@ -37,6 +37,7 @@ public static class ServiceCollectionExtensions {
             .Validate(AudienceOriginsMatchRelyingParty, "Each Omni2Fa audience's WebAuthnOrigins must be on its WebAuthnRelyingPartyId or a subdomain of it; a single-label id such as 'localhost' covers only itself.")
             .Validate(o => o.StepUp.GraceWindow >= TimeSpan.Zero, "Omni2Fa:StepUp:GraceWindow must not be negative (zero means every sensitive action confirms separately).")
             .Validate(o => o.StepUp.GraceWindow <= o.StepUp.Ttl, "Omni2Fa:StepUp:GraceWindow must not exceed Omni2Fa:StepUp:Ttl — the token expires first, so the longer window is a lie.")
+            .Validate(o => o.RememberBrowser.Lifetime >= TimeSpan.Zero, "Omni2Fa:RememberBrowser:Lifetime must not be negative (zero turns the feature off).")
             .ValidateOnStart();
 
         services.AddHttpContextAccessor();
@@ -49,6 +50,7 @@ public static class ServiceCollectionExtensions {
         services.TryAddScoped<IStepUpNonceStore, ChallengeNonceStore>();
         services.AddScoped<ITwoFactorTokenService, TwoFactorTokenService>();
         services.AddScoped<IVerificationGuard, VerificationGuard>();
+        services.AddScoped<IRememberedBrowserService, RememberedBrowserService>();
         services.AddScoped<IStepUpEvaluator, StepUpEvaluator>();
 
         services.AddScoped<ITwoFactorMethodService, TwoFactorMethodService>();

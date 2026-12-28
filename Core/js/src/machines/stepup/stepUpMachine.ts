@@ -8,6 +8,7 @@ import type { StepUpEvent } from './StepUpEvent';
 const initialContext: StepUpContext = {
     methodId: null,
     methodType: null,
+    rememberBrowser: false,
     stepUpToken: null,
     expiresAt: null,
     resendAvailableAt: null,
@@ -43,16 +44,16 @@ export function createStepUpMachine(client: IOmni2FaClient) {
                 }
                 return result.value;
             }),
-            verifyStepUp: fromPromise(async ({ input }: { input: { methodId: string; code: string } }) => {
-                const result = await client.verifyStepUp({ methodId: input.methodId, code: input.code });
+            verifyStepUp: fromPromise(async ({ input }: { input: { methodId: string; code: string; rememberBrowser: boolean } }) => {
+                const result = await client.verifyStepUp({ methodId: input.methodId, code: input.code, rememberBrowser: input.rememberBrowser });
                 if (!result.ok) {
                     throw new Omni2FaApiError(result.code, result.message, result.httpStatus, result.details ?? null);
                 }
                 return result.value;
             }),
-            assertStepUp: fromPromise(async ({ input }: { input: { methodId: string; optionsJson: string } }) => {
+            assertStepUp: fromPromise(async ({ input }: { input: { methodId: string; optionsJson: string; rememberBrowser: boolean } }) => {
                 const assertionResponseJson = await startAuthentication(input.optionsJson);
-                const result = await client.verifyStepUp({ methodId: input.methodId, assertionResponseJson });
+                const result = await client.verifyStepUp({ methodId: input.methodId, assertionResponseJson, rememberBrowser: input.rememberBrowser });
                 if (!result.ok) {
                     throw new Omni2FaApiError(result.code, result.message, result.httpStatus, result.details ?? null);
                 }
@@ -63,9 +64,17 @@ export function createStepUpMachine(client: IOmni2FaClient) {
         id: 'stepup',
         initial: 'idle',
         context: initialContext,
+        on: {
+            setRememberBrowser: {
+                actions: ({ context, event }) => {
+                    context.rememberBrowser = event.value;
+                },
+            },
+        },
         states: {
             idle: {
                 on: {
+                    reset: { actions: assignInitial },
                     pick: { target: 'starting' },
                 },
             },
@@ -103,7 +112,7 @@ export function createStepUpMachine(client: IOmni2FaClient) {
                     src: 'assertStepUp',
                     input: ({ context }) => {
                         if (!context.methodId || !context.optionsJson) throw new Error('no assertion options');
-                        return { methodId: context.methodId, optionsJson: context.optionsJson };
+                        return { methodId: context.methodId, optionsJson: context.optionsJson, rememberBrowser: context.rememberBrowser };
                     },
                     onDone: {
                         target: 'verified',
@@ -145,7 +154,7 @@ export function createStepUpMachine(client: IOmni2FaClient) {
                     input: ({ context, event }) => {
                         if (event.type !== 'submit') throw new Error('verifying requires submit event');
                         if (!context.methodId) throw new Error('no methodId');
-                        return { methodId: context.methodId, code: event.code };
+                        return { methodId: context.methodId, code: event.code, rememberBrowser: context.rememberBrowser };
                     },
                     onDone: {
                         target: 'verified',
@@ -190,6 +199,7 @@ function assignVerified(context: StepUpContext, stepUpToken: string) {
 function assignInitial({ context }: { context: StepUpContext }) {
     context.methodId = null;
     context.methodType = null;
+    context.rememberBrowser = false;
     context.stepUpToken = null;
     context.expiresAt = null;
     context.resendAvailableAt = null;

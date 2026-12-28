@@ -2,7 +2,29 @@
 
 All notable changes to Omni2FA will be documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [SemVer](https://semver.org/).
 
-## [0.11.1] — Unreleased (.NET packages only)
+## [0.12.0] — Unreleased
+
+"Remember this browser". A user who ticks it while entering a code is not asked again in that browser for
+`RememberBrowser.Lifetime` (default 7 days, zero turns it off). No schema change. The OpenAPI contract is `0.10.0`.
+
+### Added
+- `rememberBrowser` in `/challenge/verify` and `/stepup/verify`: a login and a step-up can both remember the browser.
+- **`[RequireTwoFactor(Force = true)]` / `.RequireStepUp(force: true)`** confirm even in a remembered browser. The grace
+  window still applies. Omni2FA's own endpoints (enroll, remove a method, regenerate recovery codes) are always forced.
+- `IRememberedBrowserService`: `IsRememberedAsync` to skip 2FA at login, `ForgetAllAsync` for a password change or a 2FA reset.
+  Removing a method forgets all browsers of the user.
+- `setRememberBrowser` and `context.rememberBrowser` in `useChallenge` and `useStepUp`.
+- Audit event `BrowserRemembered`.
+
+### Fixed
+- `[RequireTwoFactor]` on both a controller and its action (or `RequireStepUp()` on a group and its endpoint) spent the
+  single-use token twice and always failed. Now only the closest one applies.
+
+### Migration
+- Before showing the checkbox, set `Force` on the endpoints that must always confirm.
+- Custom `ITwoFactorChallengeStore`: implement `RemoveAllAsync`. Custom `IStepUpEvaluator`: `EvaluateAsync` takes `force`.
+
+## [0.11.1] — 2026-12-28 (.NET packages only)
 
 One service for all 2FA tokens. Nothing on the wire changes and the npm packages stay at `0.11.0`.
 

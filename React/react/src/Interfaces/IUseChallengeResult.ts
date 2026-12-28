@@ -10,6 +10,8 @@ export interface IUseChallengeResult {
     pick: (methodId: string) => void;
     /** Submit the code/assertion for verification. */
     submit: (code: string) => void;
+    /** "Remember this browser" checkbox; current value in <c>context.rememberBrowser</c>. Set it before <c>pick</c> for passkeys. */
+    setRememberBrowser: (value: boolean) => void;
     /** Re-send the login OTP (Email methods only), subject to the resend cooldown. */
     resend: () => void;
     /** Complete login with a one-time recovery code instead of a method. */

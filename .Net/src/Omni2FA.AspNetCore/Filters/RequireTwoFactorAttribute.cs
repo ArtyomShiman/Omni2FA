@@ -9,11 +9,21 @@ namespace Omni2FA.AspNetCore.Filters;
 /// has an active 2FA method and has not presented a valid, single-use step-up token, the request is
 /// short-circuited with <c>403 STEP_UP_REQUIRED</c>; if the user has no 2FA enrolled, it passes through.
 /// Apply on top of normal authorization — it confirms a fresh 2FA, it does not authenticate.
+/// On both a controller and its action, only the action's attribute applies.
 /// </summary>
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Method, AllowMultiple = false, Inherited = true)]
 public sealed class RequireTwoFactorAttribute : Attribute, IAsyncActionFilter {
+    /// <summary>Confirm even in a remembered browser. The grace window still applies.</summary>
+    public bool Force { get; set; }
+
     public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next) {
-        var gate = await StepUpGate.EvaluateAsync(context.HttpContext).ConfigureAwait(false);
+        // Two gates on one request would spend the single-use token twice.
+        var isOverridden = !ReferenceEquals(context.FindEffectivePolicy<RequireTwoFactorAttribute>(), this);
+        if (isOverridden) {
+            await next().ConfigureAwait(false);
+            return;
+        }
+        var gate = await StepUpGate.EvaluateAsync(context.HttpContext, Force).ConfigureAwait(false);
         if (gate.IsBlocked) {
             context.Result = new JsonResult(gate.Error) { StatusCode = gate.StatusCode };
             return;

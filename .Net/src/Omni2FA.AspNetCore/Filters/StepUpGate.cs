@@ -16,7 +16,7 @@ namespace Omni2FA.AspNetCore.Filters;
 /// </summary>
 internal static class StepUpGate {
     /// <summary>Evaluate the request. Returns a blocked result to short-circuit, or <see cref="StepUpGateResult.Allowed"/> to proceed.</summary>
-    public static async Task<StepUpGateResult> EvaluateAsync(HttpContext http) {
+    public static async Task<StepUpGateResult> EvaluateAsync(HttpContext http, bool force) {
         var services = http.RequestServices;
         var options = services.GetRequiredService<IOptions<Omni2FaOptions>>().Value;
         var user = services.GetRequiredService<IUserContextAccessor>();
@@ -26,7 +26,7 @@ internal static class StepUpGate {
         var header = http.Request.Headers[options.StepUp.HeaderName].ToString();
         var token = string.IsNullOrWhiteSpace(header) ? null : header.Trim();
 
-        var verdict = await evaluator.EvaluateAsync(userId, token, http.RequestAborted).ConfigureAwait(false);
+        var verdict = await evaluator.EvaluateAsync(userId, token, force, http.RequestAborted).ConfigureAwait(false);
         if (verdict != StepUpVerdict.Required) {
             return StepUpGateResult.Allowed;
         }

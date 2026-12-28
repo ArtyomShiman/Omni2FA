@@ -4,6 +4,8 @@ import type { TwoFactorMethodType } from '../../types/dtos';
 export interface ChallengeContext {
     methodId: string | null;
     methodType: TwoFactorMethodType | null;
+    /** The user's "remember this browser" choice, sent with the verification. */
+    rememberBrowser: boolean;
     userId: string | null;
     /** Verified-handoff token, set at `verified`. Send this to the host's finalize endpoint, not the pre-auth token. */
     verifiedToken: string | null;

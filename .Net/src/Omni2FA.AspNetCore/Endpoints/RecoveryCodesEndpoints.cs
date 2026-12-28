@@ -30,7 +30,7 @@ internal static class RecoveryCodesEndpoints {
         .ProducesProblem(StatusCodes.Status403Forbidden);
 
         if (requireStepUp) {
-            regenerate.RequireStepUp();
+            regenerate.RequireStepUp(force: true);
         }
     }
 }

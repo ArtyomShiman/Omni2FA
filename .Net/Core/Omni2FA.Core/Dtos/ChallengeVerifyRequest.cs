@@ -10,4 +10,7 @@ public class ChallengeVerifyRequest {
 
     /// <summary>For WebAuthn — the JSON from <c>navigator.credentials.get()</c>. Null for TOTP and Email.</summary>
     public string? AssertionResponseJson { get; init; }
+
+    /// <summary>Remember this browser if the verification succeeds.</summary>
+    public bool RememberBrowser { get; init; }
 }

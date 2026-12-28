@@ -49,7 +49,7 @@ Angular is part of v1.0 alongside React, so the cross-stack claim is real at fir
 |---------|-----------|-------|--------|
 | **v1.1** | **Node.js / TypeScript backend** (`@omni2fa/node`) | Express, Fastify, NestJS adapters. Reuses `@omni2fa/core` for shared types and validation — same package powers Node bek and JS frontend, unique to this stack. | ⬜ |
 | **v1.2** | **Python backend** (`omni2fa-python`) | FastAPI primary, Django/Flask via thin wrappers. Implements the same OpenAPI contract as .NET. | ⬜ |
-| **v1.3** | Trusted devices ("remember this browser") | Opt-in. Bound to user-agent + cookie + server-side device record. Configurable TTL. | ⬜ |
+| **v1.3** | List of remembered browsers | Names, last use, forget one. Remembering itself shipped in v0.12.0. | ⬜ |
 | **v1.4** | Vue package (`@omni2fa/vue`) | Headless composables wrapping `@omni2fa/core`. | ⬜ |
 | **v1.5** | `@omni2fa/react-tailwind` | Drop-in 2FA UI on Tailwind + Headless UI. Mirrors `@omni2fa/react-mui` feature-for-feature. Validates the headless core isn't MUI-shaped. | ⬜ |
 | **v1.6** | Pluggable pre-auth transport | Opt-in cookie transport (`Set-Cookie: HttpOnly; Secure; SameSite`) alongside the default Bearer header. Host picks via `o.PreAuth.Transport`. Every backend adapter implements both; OpenAPI declares both `bearerAuth` and `cookieAuth` security schemes as parallel options. Recommended when the host's main session is also cookie-based. | ⬜ |

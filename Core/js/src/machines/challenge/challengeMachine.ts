@@ -8,6 +8,7 @@ import type { ChallengeEvent } from './ChallengeEvent';
 const initialContext: ChallengeContext = {
     methodId: null,
     methodType: null,
+    rememberBrowser: false,
     userId: null,
     verifiedToken: null,
     expiresAt: null,
@@ -38,16 +39,16 @@ export function createChallengeMachine(client: IOmni2FaClient) {
                 }
                 return result.value;
             }),
-            verifyChallenge: fromPromise(async ({ input }: { input: { methodId: string; code: string } }) => {
-                const result = await client.verifyChallenge({ methodId: input.methodId, code: input.code });
+            verifyChallenge: fromPromise(async ({ input }: { input: { methodId: string; code: string; rememberBrowser: boolean } }) => {
+                const result = await client.verifyChallenge({ methodId: input.methodId, code: input.code, rememberBrowser: input.rememberBrowser });
                 if (!result.ok) {
                     throw new Omni2FaApiError(result.code, result.message, result.httpStatus, result.details ?? null);
                 }
                 return result.value;
             }),
-            assertChallenge: fromPromise(async ({ input }: { input: { methodId: string; optionsJson: string } }) => {
+            assertChallenge: fromPromise(async ({ input }: { input: { methodId: string; optionsJson: string; rememberBrowser: boolean } }) => {
                 const assertionResponseJson = await startAuthentication(input.optionsJson);
-                const result = await client.verifyChallenge({ methodId: input.methodId, assertionResponseJson });
+                const result = await client.verifyChallenge({ methodId: input.methodId, assertionResponseJson, rememberBrowser: input.rememberBrowser });
                 if (!result.ok) {
                     throw new Omni2FaApiError(result.code, result.message, result.httpStatus, result.details ?? null);
                 }
@@ -65,9 +66,17 @@ export function createChallengeMachine(client: IOmni2FaClient) {
         id: 'challenge',
         initial: 'idle',
         context: initialContext,
+        on: {
+            setRememberBrowser: {
+                actions: ({ context, event }) => {
+                    context.rememberBrowser = event.value;
+                },
+            },
+        },
         states: {
             idle: {
                 on: {
+                    reset: { actions: assignInitial },
                     pick: { target: 'starting' },
                     useRecoveryCode: { target: 'verifyingRecovery' },
                     resume: { target: 'awaitingCode', actions: assignResumed },
@@ -107,7 +116,7 @@ export function createChallengeMachine(client: IOmni2FaClient) {
                     src: 'assertChallenge',
                     input: ({ context }) => {
                         if (!context.methodId || !context.optionsJson) throw new Error('no assertion options');
-                        return { methodId: context.methodId, optionsJson: context.optionsJson };
+                        return { methodId: context.methodId, optionsJson: context.optionsJson, rememberBrowser: context.rememberBrowser };
                     },
                     onDone: {
                         target: 'verified',
@@ -177,7 +186,7 @@ export function createChallengeMachine(client: IOmni2FaClient) {
                     input: ({ context, event }) => {
                         if (event.type !== 'submit') throw new Error('verifying requires submit event');
                         if (!context.methodId) throw new Error('no methodId');
-                        return { methodId: context.methodId, code: event.code };
+                        return { methodId: context.methodId, code: event.code, rememberBrowser: context.rememberBrowser };
                     },
                     onDone: {
                         target: 'verified',
@@ -237,6 +246,7 @@ function assignResumed({ context, event }: { context: ChallengeContext; event: C
 function assignInitial({ context }: { context: ChallengeContext }) {
     context.methodId = null;
     context.methodType = null;
+    context.rememberBrowser = false;
     context.userId = null;
     context.verifiedToken = null;
     context.expiresAt = null;

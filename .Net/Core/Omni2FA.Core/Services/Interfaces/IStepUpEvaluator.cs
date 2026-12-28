@@ -11,7 +11,8 @@ public interface IStepUpEvaluator {
     /// <summary>
     /// Evaluate the current request for <paramref name="userId"/> given the presented step-up
     /// <paramref name="token"/> (null when the header was absent). On <see cref="StepUpVerdict.Satisfied"/>
-    /// the token has been consumed and cannot be reused.
+    /// the token has been consumed and cannot be reused. A remembered browser satisfies the check without a
+    /// token unless <paramref name="force"/> is set.
     /// </summary>
-    Task<StepUpVerdict> EvaluateAsync(string userId, string? token, CancellationToken cancellationToken = default);
+    Task<StepUpVerdict> EvaluateAsync(string userId, string? token, bool force, CancellationToken cancellationToken = default);
 }

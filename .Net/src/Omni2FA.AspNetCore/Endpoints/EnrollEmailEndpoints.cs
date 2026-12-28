@@ -40,7 +40,7 @@ internal static class EnrollEmailEndpoints {
         .ProducesProblem(StatusCodes.Status409Conflict);
 
         if (requireStepUpOnStart) {
-            start.RequireStepUp();
+            start.RequireStepUp(force: true);
         }
 
         group.MapPost("/confirm", async (

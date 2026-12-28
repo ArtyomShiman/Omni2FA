@@ -89,6 +89,12 @@ public class TwoFactorChallengeStore : ITwoFactorChallengeStore {
             .ExecuteUpdateAsync(s => s.SetProperty(c => c.FailedAttempts, 0), cancellationToken);
     }
 
+    public Task RemoveAllAsync(string userId, TwoFactorChallengeKind kind, CancellationToken cancellationToken = default) {
+        return Set
+            .Where(c => c.UserId == userId && c.Kind == kind)
+            .ExecuteDeleteAsync(cancellationToken);
+    }
+
     public Task<int> PurgeExpiredAsync(DateTime cutoffUtc, CancellationToken cancellationToken = default) {
         return Set
             .Where(c => c.ExpiresAt < cutoffUtc)

@@ -188,20 +188,18 @@ For Omni2FA's **own** destructive endpoints (remove method, regenerate recovery 
 - **Identity-bound.** The gate rejects a token whose subject ≠ the authenticated caller — a stolen token can't be replayed against another account.
 - **Multi-instance.** Spent token ids live in the challenge table, so single use holds across nodes.
 - **All factors lost.** A recovery-code login cannot pass step-up, so such a user cannot remove the lost method or enroll a new one. The host needs an admin reset (`ITwoFactorMethodStore`).
-- **No bypass for enrolled users** — the only pass-through is "no method enrolled".
+- **Bypass for enrolled users** — only a browser the user chose to remember (§5), and never on a `Force` endpoint.
 
 ---
 
-## 5. Trusted devices (planned v1.3, not in v0.x)
+## 5. Remembered browsers
 
-Design boundary today: the pre-auth flow above must not preclude adding a "trusted device cookie" later. Sketch:
+1. The user ticks "remember this browser"; the frontend sends `rememberBrowser: true` with `challenge/verify` or `stepup/verify`.
+2. On success the server sets an HttpOnly cookie with a random secret and stores a row in `Omni2FaChallenges` whose id is derived from the user and the secret. Both live for `RememberBrowser.Lifetime` (7 days by default).
+3. A protected endpoint lets that browser through without a code, unless it is marked `Force`. At login the host asks `IRememberedBrowserService.IsRememberedAsync` and may skip the 2FA step.
+4. Removing a method, or `ForgetAllAsync`, deletes the rows and the cookies stop working.
 
-1. After a successful verify, frontend asks "trust this device for 30 days?".
-2. If yes, server issues a signed device cookie bound to user-agent fingerprint + user id.
-3. Next login from the same browser: if cookie valid → skip 2FA, issue session directly.
-4. Stored server-side as `Omni2FaTrustedDevice` row (revocable from user's profile).
-
-This is a **post-v1.0** feature. Documented here only to confirm the current model doesn't paint us into a corner.
+A stolen session cookie alone does not pass: the thief also needs the browser cookie. Someone who copies all cookies of the browser does pass, which is why the 2FA settings and anything marked `Force` still ask.
 
 ---
 

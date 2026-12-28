@@ -14,15 +14,20 @@ namespace Omni2FA.Core.Services;
 /// </summary>
 public class StepUpEvaluator : IStepUpEvaluator {
     private readonly ITwoFactorTokenService _tokens;
+    private readonly IRememberedBrowserService _browsers;
     private readonly ITwoFactorMethodStore _methods;
 
-    public StepUpEvaluator(ITwoFactorTokenService tokens, ITwoFactorMethodStore methods) {
+    public StepUpEvaluator(ITwoFactorTokenService tokens, IRememberedBrowserService browsers, ITwoFactorMethodStore methods) {
         _tokens = tokens;
+        _browsers = browsers;
         _methods = methods;
     }
 
-    public async Task<StepUpVerdict> EvaluateAsync(string userId, string? token, CancellationToken cancellationToken = default) {
+    public async Task<StepUpVerdict> EvaluateAsync(string userId, string? token, bool force, CancellationToken cancellationToken = default) {
         if (await _tokens.RedeemStepUpAsync(userId, token, cancellationToken).ConfigureAwait(false)) {
+            return StepUpVerdict.Satisfied;
+        }
+        if (!force && await _browsers.IsRememberedAsync(userId, cancellationToken).ConfigureAwait(false)) {
             return StepUpVerdict.Satisfied;
         }
 

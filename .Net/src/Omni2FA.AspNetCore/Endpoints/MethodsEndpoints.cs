@@ -45,7 +45,7 @@ internal static class MethodsEndpoints {
         .ProducesProblem(StatusCodes.Status409Conflict);
 
         if (requireStepUpOnRemove) {
-            remove.RequireStepUp();
+            remove.RequireStepUp(force: true);
         }
     }
 }

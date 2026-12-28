@@ -24,6 +24,7 @@ public class TwoFactorChallengeService : ITwoFactorChallengeService {
     private readonly IWebAuthnCeremonyService _webAuthn;
     private readonly IOmni2FaAuditSink _audit;
     private readonly ITwoFactorTokenService _tokens;
+    private readonly IRememberedBrowserService _browsers;
     private readonly TimeSpan _webAuthnTtl;
     private readonly TimeSpan _graceWindow;
     private readonly IVerificationGuard _guard;
@@ -38,6 +39,7 @@ public class TwoFactorChallengeService : ITwoFactorChallengeService {
         IWebAuthnCeremonyService webAuthn,
         IOmni2FaAuditSink audit,
         ITwoFactorTokenService tokens,
+        IRememberedBrowserService browsers,
         IVerificationGuard guard,
         IOptions<Omni2FaOptions> options) {
         _methods = methods;
@@ -48,6 +50,7 @@ public class TwoFactorChallengeService : ITwoFactorChallengeService {
         _webAuthn = webAuthn;
         _audit = audit;
         _tokens = tokens;
+        _browsers = browsers;
         _webAuthnTtl = options.Value.AspNetCore.EnrollmentTtl;
         _graceWindow = options.Value.StepUp.GraceWindow;
         _guard = guard;
@@ -91,7 +94,7 @@ public class TwoFactorChallengeService : ITwoFactorChallengeService {
     }
 
     public async Task<Result<VerifySuccessResponse>> VerifyAsync(string userId, ChallengeVerifyRequest request, CancellationToken cancellationToken = default) {
-        var verified = await VerifyInternalAsync(
+        var verified = await VerifyAndRememberAsync(
             userId, request,
             Omni2FaAuditEventType.LoginVerifySucceeded,
             Omni2FaAuditEventType.LoginVerifyFailed,
@@ -109,7 +112,7 @@ public class TwoFactorChallengeService : ITwoFactorChallengeService {
     }
 
     public async Task<Result<StepUpVerifyResponse>> VerifyStepUpAsync(string userId, ChallengeVerifyRequest request, CancellationToken cancellationToken = default) {
-        var verified = await VerifyInternalAsync(
+        var verified = await VerifyAndRememberAsync(
             userId, request,
             Omni2FaAuditEventType.StepUpVerifySucceeded,
             Omni2FaAuditEventType.StepUpVerifyFailed,
@@ -127,6 +130,19 @@ public class TwoFactorChallengeService : ITwoFactorChallengeService {
     }
 
     /// <summary>Shared by login and step-up. Issues no token.</summary>
+    private async Task<Result> VerifyAndRememberAsync(
+        string userId,
+        ChallengeVerifyRequest request,
+        Omni2FaAuditEventType successEvent,
+        Omni2FaAuditEventType failEvent,
+        CancellationToken cancellationToken) {
+        var verified = await VerifyInternalAsync(userId, request, successEvent, failEvent, cancellationToken).ConfigureAwait(false);
+        if (!verified.IsFailure && request.RememberBrowser) {
+            await _browsers.RememberAsync(userId, cancellationToken).ConfigureAwait(false);
+        }
+        return verified;
+    }
+
     private async Task<Result> VerifyInternalAsync(
         string userId,
         ChallengeVerifyRequest request,

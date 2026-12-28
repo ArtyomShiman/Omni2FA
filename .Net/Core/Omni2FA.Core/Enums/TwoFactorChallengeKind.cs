@@ -9,4 +9,6 @@ public enum TwoFactorChallengeKind {
     UsedCode = 4,
     /// <summary>Attempts per method per window.</summary>
     AttemptCounter = 5,
+    /// <summary>Lives for the configured lifetime, not minutes.</summary>
+    RememberedBrowser = 6,
 }

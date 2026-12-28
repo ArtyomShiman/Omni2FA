@@ -12,16 +12,19 @@ namespace Omni2FA.Core.Services;
 public class TwoFactorMethodService : ITwoFactorMethodService {
     private readonly ITwoFactorMethodStore _methods;
     private readonly IRecoveryCodeService _recovery;
+    private readonly IRememberedBrowserService _browsers;
     private readonly IOmni2FaAuditSink _audit;
     private readonly bool _allowDisablingLastMethod;
 
     public TwoFactorMethodService(
         ITwoFactorMethodStore methods,
         IRecoveryCodeService recovery,
+        IRememberedBrowserService browsers,
         IOmni2FaAuditSink audit,
         IOptions<Omni2FaOptions> options) {
         _methods = methods;
         _recovery = recovery;
+        _browsers = browsers;
         _audit = audit;
         _allowDisablingLastMethod = options.Value.AspNetCore.AllowDisablingLastMethod;
     }
@@ -56,6 +59,7 @@ public class TwoFactorMethodService : ITwoFactorMethodService {
         await _methods.RemoveAsync(method, cancellationToken).ConfigureAwait(false);
         await _methods.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
 
+        await _browsers.ForgetAllAsync(userId, cancellationToken).ConfigureAwait(false);
         if (isLast) {
             await _recovery.WipeAsync(userId, cancellationToken).ConfigureAwait(false);
         }

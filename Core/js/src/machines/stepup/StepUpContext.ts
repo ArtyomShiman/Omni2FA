@@ -4,6 +4,8 @@ import type { TwoFactorMethodType } from '../../types/dtos';
 export interface StepUpContext {
     methodId: string | null;
     methodType: TwoFactorMethodType | null;
+    /** The user's "remember this browser" choice, sent with the verification. */
+    rememberBrowser: boolean;
     /** Single-use step-up token, set at `verified`. Attach it in the step-up header when retrying the protected request. */
     stepUpToken: string | null;
     /** UTC ISO instant an Email step-up code stops validating. Null for TOTP. */

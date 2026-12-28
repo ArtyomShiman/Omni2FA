@@ -21,6 +21,8 @@ export interface IUseStepUpResult {
     pick: (methodId: string) => void;
     /** Submit the code/assertion for confirmation. */
     submit: (code: string) => void;
+    /** "Remember this browser" checkbox; current value in <c>context.rememberBrowser</c>. Set it before <c>pick</c> for passkeys. */
+    setRememberBrowser: (value: boolean) => void;
     /** Re-send the step-up OTP (Email methods only), subject to the resend cooldown. */
     resend: () => void;
     /** Dismiss the prompt — the pending <c>confirmTwoFactor</c> call resolves with <c>null</c>. */

@@ -32,6 +32,9 @@ public class Omni2FaOptions {
     /// <summary>Step-up (action-confirmation) settings — token lifetime and request header.</summary>
     public StepUpOptions StepUp { get; set; } = new();
 
+    /// <summary>"Remember this browser" settings — lifetime and cookie name.</summary>
+    public RememberBrowserOptions RememberBrowser { get; set; } = new();
+
     /// <summary>Settings consumed by the ASP.NET Core adapter — claim names, route prefix, enrollment TTL.</summary>
     public AspNetCoreOptions AspNetCore { get; set; } = new();
 }

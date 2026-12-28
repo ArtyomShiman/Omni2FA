@@ -15,8 +15,8 @@ import type { IUseStepUpResult } from '../Interfaces/IUseStepUpResult';
  * The library's own gated endpoints are wired up for you: while this hook is mounted it registers
  * <c>confirmTwoFactor</c> on the client (opt out with <c>{ handleClientStepUp: false }</c>).
  *
- * When the backend grants a grace window, <c>confirmTwoFactor</c> resolves from the last confirmation —
- * a step-up or the 2FA login itself — while it is still inside that window, instead of prompting again.
+ * When the backend grants a grace window, <c>confirmTwoFactor</c> resolves from the last step-up while it is
+ * still inside that window, instead of prompting again.
  */
 export function useStepUp(options?: IUseStepUpOptions): IUseStepUpResult {
     const omni = useOmni2Fa();
@@ -83,6 +83,7 @@ export function useStepUp(options?: IUseStepUpOptions): IUseStepUpResult {
         context,
         pick: (methodId) => actor.send({ type: 'pick', methodId }),
         submit: (code) => actor.send({ type: 'submit', code }),
+        setRememberBrowser: (value) => actor.send({ type: 'setRememberBrowser', value }),
         resend: () => actor.send({ type: 'resend' }),
         cancel: () => settle(null),
     };

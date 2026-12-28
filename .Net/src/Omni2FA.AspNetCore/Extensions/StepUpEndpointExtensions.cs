@@ -12,7 +12,10 @@ public static class StepUpEndpointExtensions {
     /// through. Chain after <c>RequireAuthorization()</c> — step-up confirms identity freshness, it does
     /// not authenticate.
     /// </summary>
-    public static TBuilder RequireStepUp<TBuilder>(this TBuilder builder) where TBuilder : IEndpointConventionBuilder {
-        return builder.AddEndpointFilter<TBuilder, RequireStepUpEndpointFilter>();
+    /// <param name="builder">Endpoint or group.</param>
+    /// <param name="force">Confirm even in a remembered browser. The grace window still applies.</param>
+    public static TBuilder RequireStepUp<TBuilder>(this TBuilder builder, bool force = false) where TBuilder : IEndpointConventionBuilder {
+        var filter = new RequireStepUpEndpointFilter(force);
+        return builder.AddEndpointFilter(filter).WithMetadata(filter);
     }
 }

@@ -220,7 +220,31 @@ The step-up token is **single-use** — one confirmed 2FA per protected action. 
 
 Nothing to configure on the frontend — the server returns the window with each confirmation and the client honours it.
 
-The window rides inside the token, so only the browser that confirmed skips the prompt — another session of the same user still confirms, which is the point: a per-user "confirmed recently" flag would hand the free pass to a stolen session too. Keep the window in minutes; `StepUp.Ttl` is uncapped, so setting everything to hours turns the barrier into a formality. This is **not** "remember this browser" — that's roadmap v1.3.
+The window rides inside the token, so only the browser that confirmed skips the prompt — another session of the same user still confirms, which is the point: a per-user "confirmed recently" flag would hand the free pass to a stolen session too. Keep the window in minutes; `StepUp.Ttl` is uncapped, so setting everything to hours turns the barrier into a formality. This is **not** "remember this browser", see below.
+
+**Remember this browser.** The user ticks a checkbox while entering a code and is not asked again in that browser for 7 days:
+
+```jsonc
+"RememberBrowser": { "Lifetime": "7.00:00:00" }   // zero turns it off
+```
+
+```tsx
+const { context, setRememberBrowser, submit } = useStepUp();   // same in useChallenge()
+<Checkbox checked={context.rememberBrowser} onChange={(e) => setRememberBrowser(e.target.checked)} />
+```
+
+Choose per endpoint whether a remembered browser is enough:
+
+```csharp
+[RequireTwoFactor]                 // a remembered browser passes
+[RequireTwoFactor(Force = true)]   // always confirms; minimal API: .RequireStepUp(force: true)
+```
+
+- **Login** is your endpoint, so skipping 2FA there is your call: `if (await browsers.IsRememberedAsync(userId))` (`IRememberedBrowserService`) → mint the session.
+- **Password change or 2FA reset:** call `browsers.ForgetAllAsync(userId)`. Removing a method does it for you.
+- Omni2FA's own endpoints (enroll, remove, regenerate) never accept a remembered browser.
+- Let the server ask: send the request first and prompt on `403 STEP_UP_REQUIRED`. Prompting up front ignores the remembered browser.
+- The cookie is `Secure` and `SameSite=Strict`, so the frontend and the API must be on the same site.
 
 ---
 
@@ -300,6 +324,7 @@ Single-login apps ignore all of this: the default audience is implicit and nothi
 | `IUserContextAccessor` | derive the current user id from a custom claim/header |
 | `IStepUpNonceStore` | keep spent token ids elsewhere, e.g. Redis — default is the challenge table, shared by all instances |
 | `ITwoFactorTokenService` | change how the pre-auth, verified and step-up tokens are issued and spent |
+| `IRememberedBrowserService` | keep remembered browsers elsewhere |
 | `IWebAuthnCeremonyService` | swap the FIDO2 implementation |
 
 ---

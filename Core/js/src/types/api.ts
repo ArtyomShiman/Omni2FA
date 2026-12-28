@@ -451,6 +451,11 @@ export interface components {
             code?: string | null;
             /** @description For WebAuthn — the JSON from `navigator.credentials.get()`. Null for TOTP and Email. */
             assertionResponseJson?: string | null;
+            /**
+             * @description Remember this browser if the verification succeeds. The server sets an HttpOnly cookie for the
+             *     configured lifetime (7 days by default).
+             */
+            rememberBrowser?: boolean;
         };
         VerifySuccessResponse: {
             /**

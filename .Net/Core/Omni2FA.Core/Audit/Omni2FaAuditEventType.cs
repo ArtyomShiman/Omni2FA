@@ -12,4 +12,5 @@ public enum Omni2FaAuditEventType {
     RecoveryCodeUsed,
     RecoveryCodesRegenerated,
     RateLimitExceeded,
+    BrowserRemembered,
 }
