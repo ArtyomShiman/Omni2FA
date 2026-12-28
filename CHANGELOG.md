@@ -2,6 +2,11 @@
 
 All notable changes to Omni2FA will be documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [SemVer](https://semver.org/).
 
+## [0.12.1] — Unreleased
+
+### Fixed
+- The "remember this browser" checkbox now updates on screen as soon as it is clicked.
+
 ## [0.12.0] — Unreleased
 
 "Remember this browser". A user who ticks it while entering a code is not asked again in that browser for
