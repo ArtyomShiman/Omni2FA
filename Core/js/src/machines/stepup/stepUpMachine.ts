@@ -1,4 +1,4 @@
-import { fromPromise, setup, type ActorRefFrom } from 'xstate';
+import { assign, fromPromise, setup, type ActorRefFrom } from 'xstate';
 import type { IOmni2FaClient } from '../../client/Interfaces/IOmni2FaClient';
 import { Omni2FaApiError } from '../../errors/Omni2FaApiError';
 import { startAuthentication } from '../../webauthn/ceremony';
@@ -66,9 +66,7 @@ export function createStepUpMachine(client: IOmni2FaClient) {
         context: initialContext,
         on: {
             setRememberBrowser: {
-                actions: ({ context, event }) => {
-                    context.rememberBrowser = event.value;
-                },
+                actions: assign({ rememberBrowser: ({ event }) => event.value }),
             },
         },
         states: {
