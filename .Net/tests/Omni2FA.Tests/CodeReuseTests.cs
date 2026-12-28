@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Omni2FA.Core.Dtos;
 using Omni2FA.Core.Entities;
 using Omni2FA.Core.Errors;
+using Omni2FA.Core.Services;
 using Omni2FA.Core.Services.Interfaces;
 using Omni2FA.Tests.Support;
 using Xunit;
@@ -105,7 +106,7 @@ public sealed class CodeReuseTests : IDisposable {
 
     [Fact]
     public async Task Verified_token_opens_one_session() {
-        var token = _host.Services.GetRequiredService<IPreAuthTokenIssuer>().IssueVerified("u").Token;
+        var token = Issue(tokens => tokens.IssueVerified("u"));
 
         var results = await _host.InParallel(8, _ => Redeem(token));
 
@@ -115,16 +116,32 @@ public sealed class CodeReuseTests : IDisposable {
 
     [Fact]
     public async Task Only_a_verified_token_can_be_redeemed() {
-        var issuer = _host.Services.GetRequiredService<IPreAuthTokenIssuer>();
-
-        Assert.Null(await Redeem(issuer.Issue("u").Token));
-        Assert.Null(await Redeem(issuer.IssueStepUp("u").Token));
+        Assert.Null(await Redeem(Issue(tokens => tokens.IssuePreAuth("u"))));
+        Assert.Null(await Redeem(Issue(tokens => tokens.IssueStepUp("u"))));
         Assert.Null(await Redeem("garbage"));
         Assert.Null(await Redeem(null));
     }
 
+    [Fact]
+    public async Task Step_up_token_of_another_user_is_rejected_and_not_spent() {
+        var token = Issue(tokens => tokens.IssueStepUp("u"));
+
+        Assert.False(await RedeemStepUp("other", token));
+        Assert.True(await RedeemStepUp("u", token));
+        Assert.False(await RedeemStepUp("u", token));
+    }
+
+    private Task<bool> RedeemStepUp(string userId, string token) {
+        return _host.InScope(sp => sp.GetRequiredService<ITwoFactorTokenService>().RedeemStepUpAsync(userId, token));
+    }
+
+    private string Issue(Func<ITwoFactorTokenService, PreAuthTokenInfo> issue) {
+        using var scope = _host.Services.CreateScope();
+        return issue(scope.ServiceProvider.GetRequiredService<ITwoFactorTokenService>()).Token;
+    }
+
     private Task<string?> Redeem(string? token) {
-        return _host.InScope(sp => sp.GetRequiredService<IVerifiedTokenRedeemer>().RedeemAsync(token));
+        return _host.InScope(sp => sp.GetRequiredService<ITwoFactorTokenService>().RedeemVerifiedAsync(token));
     }
 
     private Task<string?> Recover(string code) {

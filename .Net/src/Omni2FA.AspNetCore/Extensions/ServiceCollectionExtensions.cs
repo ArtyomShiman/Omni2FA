@@ -45,10 +45,9 @@ public static class ServiceCollectionExtensions {
 
         services.AddSingleton<ITotpService, TotpService>();
         services.AddSingleton<ISecretProtector, DataProtectionSecretProtector>();
-        services.AddSingleton<IPreAuthTokenIssuer, JwtPreAuthTokenIssuer>();
 
         services.TryAddScoped<IStepUpNonceStore, ChallengeNonceStore>();
-        services.AddScoped<IVerifiedTokenRedeemer, VerifiedTokenRedeemer>();
+        services.AddScoped<ITwoFactorTokenService, TwoFactorTokenService>();
         services.AddScoped<IVerificationGuard, VerificationGuard>();
         services.AddScoped<IStepUpEvaluator, StepUpEvaluator>();
 

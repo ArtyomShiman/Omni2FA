@@ -115,7 +115,7 @@ The host registration wins.
 
 **Scope of this interface:** only host-session endpoints. Pre-auth-protected endpoints (`/challenge/*`) read the userId from `HttpContext.Items["Omni2FaUserId"]` set by the pre-auth filter (see §4).
 
-**Pre-auth handler note:** `JwtPreAuthTokenIssuer` validates Omni2FA's own pre-auth tokens with an instance-scoped `JwtSecurityTokenHandler` configured with `MapInboundClaims = false`. The library never mutates the static `JwtSecurityTokenHandler.DefaultInboundClaimTypeMap`, so host JWT claim mapping is untouched.
+**Pre-auth handler note:** `TwoFactorTokenService` validates Omni2FA's own pre-auth tokens with an instance-scoped `JwtSecurityTokenHandler` configured with `MapInboundClaims = false`. The library never mutates the static `JwtSecurityTokenHandler.DefaultInboundClaimTypeMap`, so host JWT claim mapping is untouched.
 
 ---
 
@@ -131,8 +131,8 @@ internal sealed class PreAuthFilter : IEndpointFilter {
         if (!auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)) {
             return PreAuthError(Omni2FaErrorCodes.PreAuthInvalid);
         }
-        var issuer = http.RequestServices.GetRequiredService<IPreAuthTokenIssuer>();
-        var userId = issuer.ValidateAndGetUserId(auth["Bearer ".Length..]);
+        var tokens = http.RequestServices.GetRequiredService<ITwoFactorTokenService>();
+        var userId = tokens.ValidatePreAuth(auth["Bearer ".Length..]);
         if (userId is null) {
             return PreAuthError(Omni2FaErrorCodes.PreAuthInvalid);
         }
@@ -146,14 +146,14 @@ internal sealed class PreAuthFilter : IEndpointFilter {
 - The host's auth pipeline (`app.UseAuthentication()`) is a dependency we'd inherit. If it isn't wired, our endpoints break.
 - `JwtBearerHandler` writes empty body + `WWW-Authenticate` header on failure. We want our own `ErrorResponse { code, message }` envelope so the frontend can handle errors uniformly.
 - A second auth scheme with a similar name/audience is a real source of confusion for users debugging their auth setup.
-- We already own `IPreAuthTokenIssuer.ValidateAndGetUserId()` which internally uses `JwtSecurityTokenHandler`. The crypto path is identical.
+- We already own `ITwoFactorTokenService.ValidatePreAuth()` which internally uses `JwtSecurityTokenHandler`. The crypto path is identical.
 
 **Trade-off:** `HttpContext.User` stays anonymous on `/challenge/*`. That's expected — these endpoints don't need a `ClaimsPrincipal`, only the userId, which goes into `HttpContext.Items`.
 
-**Finalize handoff:** `ValidateAndGetUserId` accepts only the *pre-auth* token (`purpose=2fa-pending`), so it proves the password step, not 2FA. To mint the session, the host validates the *verified-handoff* token returned by `challenge/verify` (`VerifySuccessResponse.verifiedToken`, `purpose=2fa-verified`):
+**Finalize handoff:** `ValidatePreAuth` accepts only the *pre-auth* token (`purpose=2fa-pending`), so it proves the password step, not 2FA. To mint the session, the host validates the *verified-handoff* token returned by `challenge/verify` (`VerifySuccessResponse.verifiedToken`, `purpose=2fa-verified`):
 
 ```csharp
-var userId = await verifiedTokens.RedeemAsync(verifiedToken);  // IVerifiedTokenRedeemer; null unless 2FA passed, or if already redeemed
+var userId = await tokens.RedeemVerifiedAsync(verifiedToken);  // ITwoFactorTokenService; null unless 2FA passed, or if already redeemed
 ```
 
 Both tokens share signing/issuer/audience and differ only by purpose, so neither can stand in for the other. The host needs no audit-event listener or cache to know the ceremony passed — the token is the signal, identical for code, passkey, and recovery-code logins.

@@ -6,11 +6,12 @@ using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using Omni2FA.Core.Configuration;
 using Omni2FA.Core.Services.Interfaces;
+using Omni2FA.Core.Stores;
 
 namespace Omni2FA.Core.Services;
 
-/// <summary>Stateless HS256 JWTs.</summary>
-public class JwtPreAuthTokenIssuer : IPreAuthTokenIssuer {
+/// <summary>HS256 JWTs. Spent token ids go to <see cref="IStepUpNonceStore"/>.</summary>
+public class TwoFactorTokenService : ITwoFactorTokenService {
     public const string PurposeClaim = "omni2fa_purpose";
 
     public const string PurposeValue = "2fa-pending";
@@ -22,6 +23,7 @@ public class JwtPreAuthTokenIssuer : IPreAuthTokenIssuer {
     /// <summary>Grace window end, NumericDate. Absent = single-use.</summary>
     public const string GraceUntilClaim = "omni2fa_grace_until";
 
+    private readonly IStepUpNonceStore _nonces;
     private readonly PreAuthOptions _options;
     private readonly TimeSpan _stepUpTtl;
     private readonly TimeSpan _stepUpGraceWindow;
@@ -32,7 +34,8 @@ public class JwtPreAuthTokenIssuer : IPreAuthTokenIssuer {
         MapInboundClaims = false,
     };
 
-    public JwtPreAuthTokenIssuer(IOptions<Omni2FaOptions> options) {
+    public TwoFactorTokenService(IStepUpNonceStore nonces, IOptions<Omni2FaOptions> options) {
+        _nonces = nonces;
         _options = options.Value.PreAuth;
         _stepUpTtl = options.Value.StepUp.Ttl;
         _stepUpGraceWindow = options.Value.StepUp.GraceWindow;
@@ -52,7 +55,7 @@ public class JwtPreAuthTokenIssuer : IPreAuthTokenIssuer {
         };
     }
 
-    public PreAuthTokenInfo Issue(string userId) => CreateSignedToken(userId, PurposeValue, _options.Ttl);
+    public PreAuthTokenInfo IssuePreAuth(string userId) => CreateSignedToken(userId, PurposeValue, _options.Ttl);
 
     public PreAuthTokenInfo IssueVerified(string userId) => CreateSignedToken(userId, PurposeVerifiedValue, _options.VerifiedTtl);
 
@@ -66,24 +69,35 @@ public class JwtPreAuthTokenIssuer : IPreAuthTokenIssuer {
         return CreateSignedToken(userId, PurposeStepUpValue, _stepUpTtl, graceClaim);
     }
 
-    public string? ValidateAndGetUserId(string token) {
-        return Validate(token, PurposeValue, out _)?.FindFirst(JwtRegisteredClaimNames.Sub)?.Value;
+    public string? ValidatePreAuth(string? token) {
+        var principal = Validate(token, PurposeValue, out _);
+        return principal is null ? null : ReadClaim(principal, JwtRegisteredClaimNames.Sub);
     }
 
-    public VerifiedTokenClaims? ReadVerified(string token) {
+    public async Task<string?> RedeemVerifiedAsync(string? token, CancellationToken cancellationToken = default) {
         var principal = Validate(token, PurposeVerifiedValue, out var expiresAt);
         if (principal is null) {
             return null;
         }
-        return new VerifiedTokenClaims(ReadClaim(principal, JwtRegisteredClaimNames.Sub), ReadClaim(principal, JwtRegisteredClaimNames.Jti), expiresAt);
+        var isFirstUse = await SpendAsync(principal, expiresAt, cancellationToken).ConfigureAwait(false);
+        return isFirstUse ? ReadClaim(principal, JwtRegisteredClaimNames.Sub) : null;
     }
 
-    public StepUpTokenClaims? ValidateStepUp(string token) {
+    public async Task<bool> RedeemStepUpAsync(string userId, string? token, CancellationToken cancellationToken = default) {
         var principal = Validate(token, PurposeStepUpValue, out var expiresAt);
-        if (principal is null) {
-            return null;
+        // Checked before spending: never burn a token that isn't this user's.
+        if (principal is null || ReadClaim(principal, JwtRegisteredClaimNames.Sub) != userId) {
+            return false;
         }
-        return new StepUpTokenClaims(ReadClaim(principal, JwtRegisteredClaimNames.Sub), ReadClaim(principal, JwtRegisteredClaimNames.Jti), expiresAt, ReadGraceUntil(principal));
+        // Left unspent: the token keeps its single use for after the window closes.
+        if (DateTime.UtcNow < ReadGraceUntil(principal)) {
+            return true;
+        }
+        return await SpendAsync(principal, expiresAt, cancellationToken).ConfigureAwait(false);
+    }
+
+    private Task<bool> SpendAsync(ClaimsPrincipal principal, DateTime expiresAt, CancellationToken cancellationToken) {
+        return _nonces.TryConsumeAsync(ReadClaim(principal, JwtRegisteredClaimNames.Jti), expiresAt, cancellationToken);
     }
 
     private static string ReadClaim(ClaimsPrincipal principal, string type) {
@@ -123,7 +137,7 @@ public class JwtPreAuthTokenIssuer : IPreAuthTokenIssuer {
         return new PreAuthTokenInfo(encoded, expires);
     }
 
-    private ClaimsPrincipal? Validate(string token, string requiredPurpose, out DateTime expiresAt) {
+    private ClaimsPrincipal? Validate(string? token, string requiredPurpose, out DateTime expiresAt) {
         expiresAt = default;
         if (string.IsNullOrWhiteSpace(token)) {
             return null;

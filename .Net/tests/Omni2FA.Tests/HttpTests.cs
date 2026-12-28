@@ -73,7 +73,9 @@ public sealed class HttpTests : IAsyncLifetime {
     [Fact]
     public async Task Login_token_is_redeemed_once() {
         var (methodId, secret) = await EnrollTotp();
-        var preAuth = _app.Services.GetRequiredService<IPreAuthTokenIssuer>().Issue("u").Token;
+        using var scope = _app.Services.CreateScope();
+        var tokens = scope.ServiceProvider.GetRequiredService<ITwoFactorTokenService>();
+        var preAuth = tokens.IssuePreAuth("u").Token;
         using var request = new HttpRequestMessage(HttpMethod.Post, "/api/2fa/challenge/verify") {
             Content = JsonContent.Create(new { methodId, code = TestHost.TotpCode(secret, 1) }),
         };
@@ -82,10 +84,8 @@ public sealed class HttpTests : IAsyncLifetime {
         var response = await _client.SendAsync(request);
         var token = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("verifiedToken").GetString();
 
-        using var scope = _app.Services.CreateScope();
-        var redeemer = scope.ServiceProvider.GetRequiredService<IVerifiedTokenRedeemer>();
-        Assert.Equal("u", await redeemer.RedeemAsync(token));
-        Assert.Null(await redeemer.RedeemAsync(token));
+        Assert.Equal("u", await tokens.RedeemVerifiedAsync(token));
+        Assert.Null(await tokens.RedeemVerifiedAsync(token));
     }
 
     [Fact]

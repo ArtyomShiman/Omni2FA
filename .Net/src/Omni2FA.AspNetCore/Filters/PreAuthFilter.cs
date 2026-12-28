@@ -22,11 +22,11 @@ internal sealed class PreAuthFilter : IEndpointFilter {
         }
         var token = header[_bearerPrefix.Length..].Trim();
 
-        if (http.RequestServices.GetService(typeof(IPreAuthTokenIssuer)) is not IPreAuthTokenIssuer issuer) {
-            return PreAuthError(Omni2FaErrorCodes.PreAuthInvalid, "Pre-auth token issuer is not configured.");
+        if (http.RequestServices.GetService(typeof(ITwoFactorTokenService)) is not ITwoFactorTokenService tokens) {
+            return PreAuthError(Omni2FaErrorCodes.PreAuthInvalid, "Two-factor token service is not configured.");
         }
 
-        var userId = issuer.ValidateAndGetUserId(token);
+        var userId = tokens.ValidatePreAuth(token);
         if (userId is null) {
             return PreAuthError(Omni2FaErrorCodes.PreAuthInvalid, "Pre-auth token is missing, malformed, or expired.");
         }

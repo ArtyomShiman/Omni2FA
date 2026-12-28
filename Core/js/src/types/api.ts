@@ -389,7 +389,7 @@ export interface components {
          *     Returned by the **host's** login endpoint (e.g. `POST /auth/login`)
          *     when the verified user has 2FA methods enrolled. Carries the
          *     short-lived pre-auth token (issued via the .NET helper
-         *     `IPreAuthTokenIssuer.IssueAsync(userId)`) and the list of methods the
+         *     `ITwoFactorTokenService.IssuePreAuth(userId)`) and the list of methods the
          *     user can pick from.
          *
          *     This schema is published as part of the cross-stack contract so any

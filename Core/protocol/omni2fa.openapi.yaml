@@ -56,7 +56,7 @@ tags:
     description: |
       Login flow steps after the host has verified the user's password.
       All endpoints in this tag require a pre-auth token (issued by the host
-      via the server-side helper `IPreAuthTokenIssuer.IssueAsync(userId)`).
+      via the server-side helper `ITwoFactorTokenService.IssuePreAuth(userId)`).
   - name: stepup
     description: |
       Step-up (action confirmation) for an already-authenticated user. Re-confirms 2FA right before
@@ -745,7 +745,7 @@ components:
         Returned by the **host's** login endpoint (e.g. `POST /auth/login`)
         when the verified user has 2FA methods enrolled. Carries the
         short-lived pre-auth token (issued via the .NET helper
-        `IPreAuthTokenIssuer.IssueAsync(userId)`) and the list of methods the
+        `ITwoFactorTokenService.IssuePreAuth(userId)`) and the list of methods the
         user can pick from.
 
         This schema is published as part of the cross-stack contract so any

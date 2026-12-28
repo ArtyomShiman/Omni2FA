@@ -18,8 +18,13 @@ public class GraceWindowTests {
         var confirmed = await host.InScope(sp => sp.GetRequiredService<ITwoFactorChallengeService>().VerifyStepUpAsync("u", confirmation));
 
         Assert.True(loggedIn.IsSuccess);
-        var tokens = host.Services.GetRequiredService<IPreAuthTokenIssuer>();
-        Assert.Null(tokens.ValidateStepUp(loggedIn.Value!.VerifiedToken));
         Assert.NotNull(confirmed.Value!.GraceUntil);
+        Assert.False(await RedeemStepUp(loggedIn.Value!.VerifiedToken));
+        Assert.True(await RedeemStepUp(confirmed.Value.StepUpToken));
+        Assert.True(await RedeemStepUp(confirmed.Value.StepUpToken));
+
+        Task<bool> RedeemStepUp(string token) {
+            return host.InScope(sp => sp.GetRequiredService<ITwoFactorTokenService>().RedeemStepUpAsync("u", token));
+        }
     }
 }

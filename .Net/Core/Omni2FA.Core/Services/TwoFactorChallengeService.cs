@@ -23,7 +23,7 @@ public class TwoFactorChallengeService : ITwoFactorChallengeService {
     private readonly IEmailOtpService _emailOtp;
     private readonly IWebAuthnCeremonyService _webAuthn;
     private readonly IOmni2FaAuditSink _audit;
-    private readonly IPreAuthTokenIssuer _preAuth;
+    private readonly ITwoFactorTokenService _tokens;
     private readonly TimeSpan _webAuthnTtl;
     private readonly TimeSpan _graceWindow;
     private readonly IVerificationGuard _guard;
@@ -37,7 +37,7 @@ public class TwoFactorChallengeService : ITwoFactorChallengeService {
         IEmailOtpService emailOtp,
         IWebAuthnCeremonyService webAuthn,
         IOmni2FaAuditSink audit,
-        IPreAuthTokenIssuer preAuth,
+        ITwoFactorTokenService tokens,
         IVerificationGuard guard,
         IOptions<Omni2FaOptions> options) {
         _methods = methods;
@@ -47,7 +47,7 @@ public class TwoFactorChallengeService : ITwoFactorChallengeService {
         _emailOtp = emailOtp;
         _webAuthn = webAuthn;
         _audit = audit;
-        _preAuth = preAuth;
+        _tokens = tokens;
         _webAuthnTtl = options.Value.AspNetCore.EnrollmentTtl;
         _graceWindow = options.Value.StepUp.GraceWindow;
         _guard = guard;
@@ -100,7 +100,7 @@ public class TwoFactorChallengeService : ITwoFactorChallengeService {
             return Result<VerifySuccessResponse>.Failure(verified.ErrorCode!, verified.ErrorMessage);
         }
 
-        var handoff = _preAuth.IssueVerified(userId);
+        var handoff = _tokens.IssueVerified(userId);
         return Result<VerifySuccessResponse>.Success(new VerifySuccessResponse {
             UserId = userId,
             VerifiedToken = handoff.Token,
@@ -118,7 +118,7 @@ public class TwoFactorChallengeService : ITwoFactorChallengeService {
             return Result<StepUpVerifyResponse>.Failure(verified.ErrorCode!, verified.ErrorMessage);
         }
 
-        var token = _preAuth.IssueStepUp(userId);
+        var token = _tokens.IssueStepUp(userId);
         return Result<StepUpVerifyResponse>.Success(new StepUpVerifyResponse {
             StepUpToken = token.Token,
             ExpiresAt = token.ExpiresAt,

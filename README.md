@@ -53,17 +53,17 @@ protected override void OnModelCreating(ModelBuilder modelBuilder) {
 Hook the **pre-auth token** into your existing login — the seam between your password check and the 2FA step:
 
 ```csharp
-public class AuthService(IPreAuthTokenIssuer preAuth, IVerifiedTokenRedeemer verifiedTokens, ITwoFactorMethodStore methods) {
+public class AuthService(ITwoFactorTokenService tokens, ITwoFactorMethodStore methods) {
     // after you verify the password:
     if (await methods.HasActiveMethodsAsync(userId)) {
-        var ticket = preAuth.Issue(userId);                        // short-lived JWT
+        var ticket = tokens.IssuePreAuth(userId);                  // short-lived JWT
         var available = await methods.ListActiveByUserAsync(userId);
         return Challenge(ticket.Token, ticket.ExpiresAt, available); // your DTO → frontend
     }
     // else: mint your session as usual
 
     // when the frontend finishes 2FA, it calls your "finalize" with the verifiedToken from the verify response:
-    var verifiedUserId = await verifiedTokens.RedeemAsync(verifiedToken);  // null if not verified or already redeemed → reject
+    var verifiedUserId = await tokens.RedeemVerifiedAsync(verifiedToken);  // null if not verified or already redeemed → reject
 }
 ```
 
@@ -299,7 +299,7 @@ Single-login apps ignore all of this: the default audience is implicit and nothi
 | `ITwoFactorMethodStore` / `ITwoFactorChallengeStore` / `IRecoveryCodeStore` | use Mongo/Dapper/raw ADO instead of EF Core |
 | `IUserContextAccessor` | derive the current user id from a custom claim/header |
 | `IStepUpNonceStore` | keep spent token ids elsewhere, e.g. Redis — default is the challenge table, shared by all instances |
-| `IPreAuthTokenIssuer` | change how the pre-auth ticket is minted/validated |
+| `ITwoFactorTokenService` | change how the pre-auth, verified and step-up tokens are issued and spent |
 | `IWebAuthnCeremonyService` | swap the FIDO2 implementation |
 
 ---

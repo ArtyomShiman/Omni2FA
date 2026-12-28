@@ -14,13 +14,13 @@ namespace Omni2FA.Core.Services;
 public class RecoveryCodeService : IRecoveryCodeService {
     private readonly IRecoveryCodeStore _store;
     private readonly IOmni2FaAuditSink _audit;
-    private readonly IPreAuthTokenIssuer _preAuth;
+    private readonly ITwoFactorTokenService _tokens;
     private readonly int _count;
 
-    public RecoveryCodeService(IRecoveryCodeStore store, IOmni2FaAuditSink audit, IPreAuthTokenIssuer preAuth, IOptions<Omni2FaOptions> options) {
+    public RecoveryCodeService(IRecoveryCodeStore store, IOmni2FaAuditSink audit, ITwoFactorTokenService tokens, IOptions<Omni2FaOptions> options) {
         _store = store;
         _audit = audit;
-        _preAuth = preAuth;
+        _tokens = tokens;
         _count = options.Value.RecoveryCodes.Count;
     }
 
@@ -57,7 +57,7 @@ public class RecoveryCodeService : IRecoveryCodeService {
         }
         await _audit.RecordAsync(new Omni2FaAuditEvent { Type = Omni2FaAuditEventType.RecoveryCodeUsed, UserId = userId }, cancellationToken).ConfigureAwait(false);
 
-        var handoff = _preAuth.IssueVerified(userId);
+        var handoff = _tokens.IssueVerified(userId);
         return Result<VerifySuccessResponse>.Success(new VerifySuccessResponse {
             UserId = userId,
             VerifiedToken = handoff.Token,

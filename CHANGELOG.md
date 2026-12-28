@@ -2,7 +2,20 @@
 
 All notable changes to Omni2FA will be documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [SemVer](https://semver.org/).
 
-## [0.11.0] — Unreleased
+## [0.11.1] — Unreleased (.NET packages only)
+
+One service for all 2FA tokens. Nothing on the wire changes and the npm packages stay at `0.11.0`.
+
+### Changed
+- **`ITwoFactorTokenService` replaces `IPreAuthTokenIssuer` and `IVerifiedTokenRedeemer`.** It issues, validates and
+  spends the pre-auth, verified and step-up tokens. It is scoped, not a singleton.
+- `JwtPreAuthTokenIssuer` is now `TwoFactorTokenService`. `VerifiedTokenClaims` and `StepUpTokenClaims` are gone.
+
+### Migration
+- `IPreAuthTokenIssuer.Issue` → `ITwoFactorTokenService.IssuePreAuth`, `ValidateAndGetUserId` → `ValidatePreAuth`.
+- `IVerifiedTokenRedeemer.RedeemAsync` → `ITwoFactorTokenService.RedeemVerifiedAsync`.
+
+## [0.11.0] — 2026-12-27
 
 Security release: closes ways to bypass or brute-force 2FA. No schema change. The OpenAPI contract is `0.9.0`:
 login no longer returns a step-up token, and `429` on `/enroll/email/start` is documented.

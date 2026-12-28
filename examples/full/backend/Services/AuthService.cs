@@ -13,22 +13,19 @@ public class AuthService : IAuthService {
     private readonly AppDbContext _db;
     private readonly IPasswordHasher _passwords;
     private readonly IHostSessionIssuer _sessionIssuer;
-    private readonly IPreAuthTokenIssuer _preAuthIssuer;
-    private readonly IVerifiedTokenRedeemer _verifiedTokens;
+    private readonly ITwoFactorTokenService _twoFactorTokens;
     private readonly ITwoFactorMethodStore _methods;
 
     public AuthService(
         AppDbContext db,
         IPasswordHasher passwords,
         IHostSessionIssuer sessionIssuer,
-        IPreAuthTokenIssuer preAuthIssuer,
-        IVerifiedTokenRedeemer verifiedTokens,
+        ITwoFactorTokenService twoFactorTokens,
         ITwoFactorMethodStore methods) {
         _db = db;
         _passwords = passwords;
         _sessionIssuer = sessionIssuer;
-        _preAuthIssuer = preAuthIssuer;
-        _verifiedTokens = verifiedTokens;
+        _twoFactorTokens = twoFactorTokens;
         _methods = methods;
     }
 
@@ -71,7 +68,7 @@ public class AuthService : IAuthService {
             });
         }
 
-        var preAuth = _preAuthIssuer.Issue(userIdString);
+        var preAuth = _twoFactorTokens.IssuePreAuth(userIdString);
         var enrolled = await _methods.ListActiveByUserAsync(userIdString, cancellationToken).ConfigureAwait(false);
         var availableMethods = enrolled.Select(m => new TwoFactorMethodDto {
             Id = m.Id,
@@ -96,7 +93,7 @@ public class AuthService : IAuthService {
         if (string.IsNullOrWhiteSpace(verifiedToken)) {
             return Result<LoginResponse>.Failure("INVALID_PREAUTH", "Missing verified token.");
         }
-        var userIdString = await _verifiedTokens.RedeemAsync(verifiedToken, cancellationToken).ConfigureAwait(false);
+        var userIdString = await _twoFactorTokens.RedeemVerifiedAsync(verifiedToken, cancellationToken).ConfigureAwait(false);
         if (userIdString is null || !Guid.TryParse(userIdString, out var userId)) {
             return Result<LoginResponse>.Failure("INVALID_PREAUTH", "Verified token is invalid or expired.");
         }

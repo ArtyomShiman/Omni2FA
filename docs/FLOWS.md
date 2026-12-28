@@ -5,7 +5,7 @@ This document describes the user-facing flows Omni2FA orchestrates. The OpenAPI 
 ## Glossary
 
 - **Pre-auth token** — short-lived (~3-5 min) JWT issued after password verification but before 2FA verification. Carries `userId` + `purpose=2fa-pending`. The frontend includes it in every step of the 2FA ceremony so the server knows whose flow this is without leaking identity to the URL/storage.
-- **Verified-handoff token** — short-lived (~2 min) JWT returned by `challenge/verify` and `challenge/recovery-code` on success. Carries `userId` + `purpose=2fa-verified`. The frontend forwards it to the host's finalize endpoint, which redeems it once (`IVerifiedTokenRedeemer.RedeemAsync`) to mint the session. This is the proof 2FA actually passed — the host never infers success from audit events or trusts the client. Same token for code, passkey, and recovery-code.
+- **Verified-handoff token** — short-lived (~2 min) JWT returned by `challenge/verify` and `challenge/recovery-code` on success. Carries `userId` + `purpose=2fa-verified`. The frontend forwards it to the host's finalize endpoint, which redeems it once (`ITwoFactorTokenService.RedeemVerifiedAsync`) to mint the session. This is the proof 2FA actually passed — the host never infers success from audit events or trusts the client. Same token for code, passkey, and recovery-code.
 - **Step-up token** — short-lived (default 5 min) **single-use** JWT returned by `stepup/verify`. Carries `userId` + `purpose=2fa-stepup`. The frontend attaches it in the `X-Omni2FA-StepUp` header when retrying a step-up-protected action; the gate validates it, checks the subject matches the caller, and consumes its id so it can't be reused — unless the host opened a grace window (`StepUp.GraceWindow`, off by default), during which the same token answers for further actions.
 - **Challenge** — server-side state for a 2FA ceremony in progress. Stored in `Omni2FaChallenges` table: hashed OTP for email, challenge bytes for WebAuthn, expiry, consumed flag. Consumed on first successful verification.
 - **Method** — an enrolled 2FA factor on a user. Rows in `Omni2FaMethods`: type (Totp / Email / WebAuthn), method-specific fields, optional human-readable name.
@@ -44,7 +44,7 @@ sequenceDiagram
         O->>O: validate, consume challenge, mark method.lastUsedAt
         O-->>FE: 200 VerifySuccessResponse { verifiedToken }
         FE->>BE: POST /auth/finalize (Bearer verifiedToken)
-        BE->>BE: RedeemAsync(verifiedToken) → userId
+        BE->>BE: RedeemVerifiedAsync(verifiedToken) → userId
         BE->>FE: 200 LoginResponse (final session JWT)
     end
 ```
@@ -267,7 +267,7 @@ Production SMTP without proper authentication records → emails land in spam �
 | Verify password | ✅ | — |
 | Issue final session JWT | ✅ | — |
 | Issue pre-auth token | — | ✅ |
-| Issue / validate verified-handoff token | — (calls `RedeemAsync` in finalize) | ✅ |
+| Issue / validate verified-handoff token | — (calls `RedeemVerifiedAsync` in finalize) | ✅ |
 | Store `User` table | ✅ | — |
 | Store `Omni2FaMethods`, `Omni2FaChallenges`, `Omni2FaRecoveryCodes` | ✅ (your DbContext, via `ApplyOmni2FaConfiguration()`) | — (schema + adapter) |
 | Generate / validate TOTP, OTP, WebAuthn | — | ✅ |
